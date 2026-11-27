@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace SnapPin
@@ -21,11 +22,21 @@ namespace SnapPin
 
         public static Bitmap CaptureVirtualScreen(out Rectangle bounds)
         {
+            return CaptureVirtualScreen(out bounds, false);
+        }
+
+        public static Bitmap CaptureVirtualScreen(out Rectangle bounds, bool includeCursor)
+        {
             bounds = VirtualBounds();
-            return Capture(bounds);
+            return Capture(bounds, includeCursor);
         }
 
         public static Bitmap Capture(Rectangle screenRect)
+        {
+            return Capture(screenRect, false);
+        }
+
+        public static Bitmap Capture(Rectangle screenRect, bool includeCursor)
         {
             if (screenRect.Width <= 0 || screenRect.Height <= 0)
                 throw new ArgumentException("截图区域无效");
@@ -35,8 +46,47 @@ namespace SnapPin
             {
                 g.CopyFromScreen(screenRect.Left, screenRect.Top, 0, 0, screenRect.Size,
                     CopyPixelOperation.SourceCopy);
+
+                if (includeCursor) DrawCursor(g, screenRect);
             }
             return bmp;
+        }
+
+        /// <summary>把当前鼠标指针画进截图（按热点对齐）。</summary>
+        public static void DrawCursor(Graphics g, Rectangle screenRect)
+        {
+            NativeMethods.CURSORINFO ci = new NativeMethods.CURSORINFO();
+            ci.cbSize = Marshal.SizeOf(typeof(NativeMethods.CURSORINFO));
+            if (!NativeMethods.GetCursorInfo(ref ci)) return;
+            if ((ci.flags & NativeMethods.CURSOR_SHOWING) == 0) return;
+
+            Point pt = new Point(ci.ptScreenPos.X, ci.ptScreenPos.Y);
+            if (!screenRect.Contains(pt)) return;
+
+            NativeMethods.ICONINFO info;
+            if (!NativeMethods.GetIconInfo(ci.hCursor, out info)) return;
+
+            try
+            {
+                int x = pt.X - screenRect.Left - info.xHotspot;
+                int y = pt.Y - screenRect.Top - info.yHotspot;
+
+                IntPtr hdc = g.GetHdc();
+                try
+                {
+                    NativeMethods.DrawIconEx(hdc, x, y, ci.hCursor, 0, 0, 0,
+                        IntPtr.Zero, 0x0003); // DI_NORMAL
+                }
+                finally
+                {
+                    g.ReleaseHdc(hdc);
+                }
+            }
+            finally
+            {
+                if (info.hbmMask != IntPtr.Zero) NativeMethods.DeleteObject(info.hbmMask);
+                if (info.hbmColor != IntPtr.Zero) NativeMethods.DeleteObject(info.hbmColor);
+            }
         }
 
         public static Color GetScreenPixel(Point screenPoint)

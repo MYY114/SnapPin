@@ -13,7 +13,10 @@ namespace SnapPin
     {
         Rect,
         Ellipse,
+        RoundRect,
         Arrow,
+        DoubleArrow,
+        Line,
         Pen,
         Text,
         Mosaic,
@@ -58,6 +61,8 @@ namespace SnapPin
         private Point _p2;
         private Point _last;
         private int _numberNext = 1;
+        private bool _dash;
+        private bool _textFill;
 
         private readonly Font _textFontBase = new Font("Microsoft YaHei", 10f);
 
@@ -102,7 +107,10 @@ namespace SnapPin
 
             AddToolButton("矩形", EditorTool.Rect);
             AddToolButton("椭圆", EditorTool.Ellipse);
+            AddToolButton("圆角", EditorTool.RoundRect);
             AddToolButton("箭头", EditorTool.Arrow);
+            AddToolButton("双箭头", EditorTool.DoubleArrow);
+            AddToolButton("直线", EditorTool.Line);
             AddToolButton("画笔", EditorTool.Pen);
             AddToolButton("文字", EditorTool.Text);
             AddToolButton("马赛克", EditorTool.Mosaic);
@@ -144,6 +152,18 @@ namespace SnapPin
             }
             _bar.Items.Add(widthBtn);
 
+            ToolStripButton dashBtn = new ToolStripButton("虚线");
+            dashBtn.CheckOnClick = true;
+            dashBtn.ToolTipText = "矩形/椭圆/圆角/直线/箭头使用虚线描边";
+            dashBtn.CheckedChanged += delegate { _dash = dashBtn.Checked; };
+            _bar.Items.Add(dashBtn);
+
+            ToolStripButton fillTextBtn = new ToolStripButton("文字底色");
+            fillTextBtn.CheckOnClick = true;
+            fillTextBtn.ToolTipText = "文字标注带纯色底块，避免压住背景";
+            fillTextBtn.CheckedChanged += delegate { _textFill = fillTextBtn.Checked; };
+            _bar.Items.Add(fillTextBtn);
+
             _bar.Items.Add(new ToolStripSeparator());
 
             ToolStripButton undoBtn = new ToolStripButton("撤销");
@@ -155,6 +175,11 @@ namespace SnapPin
             copyBtn.ToolTipText = "Ctrl+C";
             copyBtn.Click += delegate { CopyToClipboard(); };
             _bar.Items.Add(copyBtn);
+
+            ToolStripButton copyFileBtn = new ToolStripButton("复制文件");
+            copyFileBtn.ToolTipText = "Ctrl+Shift+C：复制为 PNG 文件，可粘贴到资源管理器/聊天窗口";
+            copyFileBtn.Click += delegate { CopyAsFile(); };
+            _bar.Items.Add(copyFileBtn);
 
             ToolStripButton saveBtn = new ToolStripButton("保存");
             saveBtn.ToolTipText = "Ctrl+S";
@@ -221,7 +246,7 @@ namespace SnapPin
             _canvas.AutoScrollMinSize = new Size(viewW + 2, viewH + 2);
 
             ClientSize = new Size(
-                Math.Min(wa.Width - 20, Math.Max(900, viewW + 24)),
+                Math.Min(wa.Width - 20, Math.Max(1180, viewW + 24)),
                 Math.Min(wa.Height - 20, Math.Max(520, viewH + _bar.Height + 24)));
             Location = new Point(
                 wa.Left + (wa.Width - Width) / 2,
@@ -244,7 +269,9 @@ namespace SnapPin
             int vh = (int)Math.Round(_bmp.Height * _scale);
             g.DrawImage(_bmp, new Rectangle(o.X, o.Y, vw, vh));
 
-            if (_drawing && (_tool == EditorTool.Rect || _tool == EditorTool.Ellipse || _tool == EditorTool.Arrow))
+            if (_drawing && (_tool == EditorTool.Rect || _tool == EditorTool.Ellipse ||
+                             _tool == EditorTool.RoundRect || _tool == EditorTool.Arrow ||
+                             _tool == EditorTool.DoubleArrow || _tool == EditorTool.Line))
                 DrawPreview(g, o);
         }
 
@@ -277,31 +304,57 @@ namespace SnapPin
 
             using (Pen p = new Pen(_ink, w))
             {
+                if (_dash) p.DashStyle = DashStyle.Dash;
+
                 if (_tool == EditorTool.Rect) g.DrawRectangle(p, rect.X, rect.Y, rect.Width, rect.Height);
                 else if (_tool == EditorTool.Ellipse) g.DrawEllipse(p, rect);
-                else if (_tool == EditorTool.Arrow) DrawArrow(g, p, a, b);
+                else if (_tool == EditorTool.RoundRect)
+                {
+                    using (GraphicsPath path = RoundedRect(rect, Math.Max(6f, w * 3f)))
+                        g.DrawPath(p, path);
+                }
+                else if (_tool == EditorTool.Arrow) DrawArrow(g, p, a, b, false);
+                else if (_tool == EditorTool.DoubleArrow) DrawArrow(g, p, a, b, true);
+                else if (_tool == EditorTool.Line) g.DrawLine(p, a, b);
             }
         }
 
-        private static void DrawArrow(Graphics g, Pen p, PointF a, PointF b)
+        private static GraphicsPath RoundedRect(RectangleF r, float radius)
+        {
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            GraphicsPath path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static void DrawArrow(Graphics g, Pen p, PointF a, PointF b, bool bothHeads)
         {
             double angle = Math.Atan2(b.Y - a.Y, b.X - a.X);
             float len = 10f + p.Width * 3f;
             float spread = 0.42f;
 
+            g.DrawLine(p, a, b);
+
+            DrawHead(g, p, b, angle, len, spread);
+            if (bothHeads)
+                DrawHead(g, p, a, angle + Math.PI, len, spread);
+        }
+
+        private static void DrawHead(Graphics g, Pen p, PointF tip, double angle, float len, float spread)
+        {
             PointF s1 = new PointF(
-                (float)(b.X - len * Math.Cos(angle - spread)),
-                (float)(b.Y - len * Math.Sin(angle - spread)));
+                (float)(tip.X - len * Math.Cos(angle - spread)),
+                (float)(tip.Y - len * Math.Sin(angle - spread)));
             PointF s2 = new PointF(
-                (float)(b.X - len * Math.Cos(angle + spread)),
-                (float)(b.Y - len * Math.Sin(angle + spread)));
+                (float)(tip.X - len * Math.Cos(angle + spread)),
+                (float)(tip.Y - len * Math.Sin(angle + spread)));
 
-            float shaftEndX = (float)(b.X - len * 0.75 * Math.Cos(angle));
-            float shaftEndY = (float)(b.Y - len * 0.75 * Math.Sin(angle));
-
-            g.DrawLine(p, a, new PointF(shaftEndX, shaftEndY));
             using (SolidBrush br = new SolidBrush(p.Color))
-                g.FillPolygon(br, new PointF[] { b, s1, s2 });
+                g.FillPolygon(br, new PointF[] { tip, s1, s2 });
         }
 
         // ───────── 鼠标 ─────────
@@ -393,6 +446,8 @@ namespace SnapPin
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (Pen pen = new Pen(_ink, _width))
                 {
+                    if (_dash) pen.DashStyle = DashStyle.Dash;
+
                     Rectangle rect = new Rectangle(
                         Math.Min(_p1.X, _p2.X), Math.Min(_p1.Y, _p2.Y),
                         Math.Abs(_p1.X - _p2.X), Math.Abs(_p1.Y - _p2.Y));
@@ -401,8 +456,17 @@ namespace SnapPin
                         g.DrawRectangle(pen, rect);
                     else if (_tool == EditorTool.Ellipse && rect.Width > 1 && rect.Height > 1)
                         g.DrawEllipse(pen, rect);
+                    else if (_tool == EditorTool.RoundRect && rect.Width > 1 && rect.Height > 1)
+                    {
+                        using (GraphicsPath path = RoundedRect(rect, Math.Max(6f, _width * 3f)))
+                            g.DrawPath(pen, path);
+                    }
                     else if (_tool == EditorTool.Arrow)
-                        DrawArrow(g, pen, _p1, _p2);
+                        DrawArrow(g, pen, _p1, _p2, false);
+                    else if (_tool == EditorTool.DoubleArrow)
+                        DrawArrow(g, pen, _p1, _p2, true);
+                    else if (_tool == EditorTool.Line)
+                        g.DrawLine(pen, _p1, _p2);
                 }
             }
 
@@ -474,10 +538,24 @@ namespace SnapPin
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                using (SolidBrush shadow = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
-                    g.DrawString(text, font, shadow, p.X + 1.5f, p.Y + 1.5f);
-                using (SolidBrush brush = new SolidBrush(_ink))
-                    g.DrawString(text, font, brush, p.X, p.Y);
+
+                if (_textFill)
+                {
+                    SizeF sz = g.MeasureString(text, font);
+                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, _ink)))
+                        g.FillRectangle(bg, p.X - 4, p.Y - 2, sz.Width + 8, sz.Height + 4);
+
+                    double lum = (_ink.R * 0.299 + _ink.G * 0.587 + _ink.B * 0.114) / 255.0;
+                    using (SolidBrush fg = new SolidBrush(lum > 0.55 ? Color.Black : Color.White))
+                        g.DrawString(text, font, fg, p.X, p.Y);
+                }
+                else
+                {
+                    using (SolidBrush shadow = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+                        g.DrawString(text, font, shadow, p.X + 1.5f, p.Y + 1.5f);
+                    using (SolidBrush brush = new SolidBrush(_ink))
+                        g.DrawString(text, font, brush, p.X, p.Y);
+                }
             }
             _canvas.Invalidate();
         }
@@ -540,6 +618,28 @@ namespace SnapPin
             }
         }
 
+        private void CopyAsFile()
+        {
+            try
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "SnapPin");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
+                _bmp.Save(file, ImageFormat.Png);
+
+                DataObject data = new DataObject();
+                data.SetData(DataFormats.FileDrop, new string[] { file });
+                data.SetData(DataFormats.Bitmap, true, new Bitmap(_bmp));
+                Clipboard.SetDataObject(data, true);
+
+                Text = "SnapPin 编辑 · 已复制为文件";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("复制文件失败：" + ex.Message, "SnapPin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         private void SaveToFile()
         {
             AppSettings cfg = AppSettings.Current;
@@ -579,7 +679,8 @@ namespace SnapPin
         {
             base.OnKeyDown(e);
 
-            if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; }
+            if (e.Control && e.Shift && e.KeyCode == Keys.C) { CopyAsFile(); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.C) { CopyToClipboard(); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.S) { SaveToFile(); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.T) { PinIt(); e.Handled = true; }

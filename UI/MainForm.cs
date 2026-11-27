@@ -64,6 +64,20 @@ namespace SnapPin
             menu.Items.Add(cap);
             _hotkeyItems.Add(cap);
 
+            ToolStripMenuItem delay = new ToolStripMenuItem("延时截图");
+            foreach (int sec in new int[] { 3, 5, 10 })
+            {
+                int s = sec;
+                ToolStripMenuItem item = new ToolStripMenuItem(s + " 秒后截图");
+                item.Click += delegate { DelayCapture(s); };
+                delay.DropDownItems.Add(item);
+            }
+            menu.Items.Add(delay);
+
+            ToolStripMenuItem repeat = new ToolStripMenuItem("重复上次截屏区域");
+            repeat.Click += delegate { RepeatLastRegion(); };
+            menu.Items.Add(repeat);
+
             ToolStripMenuItem scroll = new ToolStripMenuItem("滚动长截图");
             scroll.Click += delegate { DoCapture(CaptureMode.Scroll); };
             menu.Items.Add(scroll);
@@ -204,7 +218,7 @@ namespace SnapPin
             try
             {
                 Rectangle bounds;
-                screen = ScreenCapture.CaptureVirtualScreen(out bounds);
+                screen = ScreenCapture.CaptureVirtualScreen(out bounds, AppSettings.Current.CaptureCursor);
 
                 using (CaptureOverlay overlay = new CaptureOverlay(screen, bounds, mode))
                 {
@@ -216,6 +230,11 @@ namespace SnapPin
 
                     if (mode == CaptureMode.Rect)
                     {
+                        AppSettings cfg = AppSettings.Current;
+                        Rectangle r = overlay.SelectedScreenRect;
+                        cfg.LastRect = r.X + "," + r.Y + "," + r.Width + "," + r.Height;
+                        cfg.Save();
+
                         EditorForm editor = new EditorForm(overlay.SelectedBitmap);
                         editor.Show();
                     }
@@ -235,6 +254,61 @@ namespace SnapPin
             {
                 if (screen != null) screen.Dispose();
                 _busy = false;
+            }
+        }
+
+        private void DelayCapture(int seconds)
+        {
+            Toast(seconds + " 秒后开始截图，先把目标窗口准备好。");
+            Timer t = new Timer();
+            t.Interval = seconds * 1000;
+            t.Tick += delegate
+            {
+                t.Stop();
+                t.Dispose();
+                try { DoCapture(CaptureMode.Rect); } catch { }
+            };
+            t.Start();
+        }
+
+        private void RepeatLastRegion()
+        {
+            if (_busy) return;
+
+            AppSettings cfg = AppSettings.Current;
+            string[] parts = (cfg.LastRect ?? "").Split(',');
+            if (parts.Length != 4)
+            {
+                Toast("还没有保存过截屏区域，先按 " + cfg.CaptureHotkey + " 截一次。");
+                return;
+            }
+
+            int x, y, w, h;
+            if (!int.TryParse(parts[0], out x) || !int.TryParse(parts[1], out y) ||
+                !int.TryParse(parts[2], out w) || !int.TryParse(parts[3], out h) || w < 2 || h < 2)
+            {
+                Toast("上次的截屏区域记录无效，请重新截取。");
+                return;
+            }
+
+            try
+            {
+                Rectangle bounds = ScreenCapture.VirtualBounds();
+                Rectangle rect = new Rectangle(x, y, w, h);
+                rect.Intersect(bounds);
+                if (rect.Width < 2 || rect.Height < 2)
+                {
+                    Toast("上次的截屏区域已经不在屏幕范围内了。");
+                    return;
+                }
+
+                Bitmap shot = ScreenCapture.Capture(rect, cfg.CaptureCursor);
+                EditorForm editor = new EditorForm(shot);
+                editor.Show();
+            }
+            catch (Exception ex)
+            {
+                Toast("按上次区域截图失败：" + ex.Message);
             }
         }
 

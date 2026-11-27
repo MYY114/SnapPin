@@ -25,7 +25,9 @@ namespace SnapPin
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SnapPin");
 
         public bool AutoStart = false;
+        public bool CaptureCursor = false;
         public int PinOpacity = 100;
+        public string LastRect = "";
         public string InkColor = "E53935";
         public int InkWidth = 3;
 
@@ -64,6 +66,8 @@ namespace SnapPin
                         case "hotkey.magnifier": s.MagnifierHotkey = val; break;
                         case "save.dir": if (val.Length > 0) s.SaveDir = val; break;
                         case "auto.start": s.AutoStart = val == "1"; break;
+                        case "capture.cursor": s.CaptureCursor = val == "1"; break;
+                        case "last.rect": s.LastRect = val; break;
                         case "pin.opacity":
                             int op;
                             if (int.TryParse(val, out op)) s.PinOpacity = Math.Max(20, Math.Min(100, op));
@@ -98,6 +102,8 @@ namespace SnapPin
                 lines.Add("hotkey.magnifier=" + MagnifierHotkey);
                 lines.Add("save.dir=" + SaveDir);
                 lines.Add("auto.start=" + (AutoStart ? "1" : "0"));
+                lines.Add("capture.cursor=" + (CaptureCursor ? "1" : "0"));
+                lines.Add("last.rect=" + LastRect);
                 lines.Add("pin.opacity=" + PinOpacity.ToString(CultureInfo.InvariantCulture));
                 lines.Add("ink.color=" + InkColor);
                 lines.Add("ink.width=" + InkWidth.ToString(CultureInfo.InvariantCulture));

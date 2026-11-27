@@ -18,6 +18,7 @@ namespace SnapPin
         private readonly TextBox _magnifierBox = new TextBox();
         private readonly TextBox _dirBox = new TextBox();
         private readonly CheckBox _autoStart = new CheckBox();
+        private readonly CheckBox _captureCursor = new CheckBox();
         private readonly NumericUpDown _opacity = new NumericUpDown();
 
         public SettingsForm()
@@ -27,7 +28,7 @@ namespace SnapPin
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(452, 372);
+            ClientSize = new Size(452, 396);
             Font = new Font("Microsoft YaHei", 9f);
             BackColor = Color.FromArgb(250, 250, 252);
 
@@ -75,10 +76,15 @@ namespace SnapPin
             };
             Controls.Add(browse);
 
-            _autoStart.SetBounds(18, 288, 200, 24);
+            _autoStart.SetBounds(18, 290, 200, 24);
             _autoStart.Text = "开机自动启动";
             _autoStart.Checked = cfg.AutoStart;
             Controls.Add(_autoStart);
+
+            _captureCursor.SetBounds(18, 316, 200, 24);
+            _captureCursor.Text = "截图时包含鼠标指针";
+            _captureCursor.Checked = cfg.CaptureCursor;
+            Controls.Add(_captureCursor);
 
             AddLabel("贴图初始透明度 %", 240, 290);
             _opacity.SetBounds(360, 288, 76, 25);
@@ -88,7 +94,7 @@ namespace SnapPin
             Controls.Add(_opacity);
 
             Button ok = new Button();
-            ok.SetBounds(272, 324, 88, 32);
+            ok.SetBounds(272, 348, 88, 32);
             ok.Text = "保存";
             ok.FlatStyle = FlatStyle.Flat;
             ok.FlatAppearance.BorderSize = 0;
@@ -98,7 +104,7 @@ namespace SnapPin
             Controls.Add(ok);
 
             Button cancel = new Button();
-            cancel.SetBounds(366, 324, 70, 32);
+            cancel.SetBounds(366, 348, 70, 32);
             cancel.Text = "取消";
             cancel.FlatStyle = FlatStyle.Flat;
             cancel.FlatAppearance.BorderColor = Color.FromArgb(180, 180, 186);
@@ -203,6 +209,7 @@ namespace SnapPin
             cfg.MagnifierHotkey = texts[5];
             cfg.SaveDir = _dirBox.Text.Trim();
             cfg.AutoStart = _autoStart.Checked;
+            cfg.CaptureCursor = _captureCursor.Checked;
             cfg.PinOpacity = (int)_opacity.Value;
             cfg.Save();
             cfg.ApplyAutoStart();

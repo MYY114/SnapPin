@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Windows.Forms;
@@ -10,8 +12,9 @@ namespace SnapPin
     internal sealed class PinForm : Form
     {
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
+        private static readonly List<PinForm> OpenPins = new List<PinForm>();
 
-        private readonly Bitmap _bmp;
+        private Bitmap _bmp;
         private double _scale = 1.0;
         private double _opacity = 1.0;
 
@@ -53,6 +56,9 @@ namespace SnapPin
             Location = new Point(x, y);
 
             BuildMenu();
+
+            OpenPins.Add(this);
+            FormClosed += delegate { OpenPins.Remove(this); };
         }
 
         private void BuildMenu()
@@ -89,11 +95,127 @@ namespace SnapPin
 
             menu.Items.Add(new ToolStripSeparator());
 
+            ToolStripMenuItem zoom = new ToolStripMenuItem("缩放比例");
+            foreach (double p in new double[] { 0.25, 0.5, 1.0, 1.5, 2.0 })
+            {
+                double preset = p;
+                ToolStripMenuItem zi = new ToolStripMenuItem((int)Math.Round(preset * 100) + "%");
+                zi.Click += delegate
+                {
+                    _scale = preset;
+                    ApplyScale();
+                };
+                zoom.DropDownItems.Add(zi);
+            }
+            menu.Items.Add(zoom);
+
+            ToolStripMenuItem rotate = new ToolStripMenuItem("旋转 / 镜像");
+            ToolStripMenuItem r90 = new ToolStripMenuItem("顺时针旋转 90°");
+            r90.Click += delegate { RotateBitmap(RotateFlipType.Rotate90FlipNone); };
+            rotate.DropDownItems.Add(r90);
+            ToolStripMenuItem mx = new ToolStripMenuItem("水平镜像");
+            mx.Click += delegate { RotateBitmap(RotateFlipType.RotateNoneFlipX); };
+            rotate.DropDownItems.Add(mx);
+            ToolStripMenuItem my = new ToolStripMenuItem("垂直镜像");
+            my.Click += delegate { RotateBitmap(RotateFlipType.RotateNoneFlipY); };
+            rotate.DropDownItems.Add(my);
+            menu.Items.Add(rotate);
+
+            ToolStripMenuItem filter = new ToolStripMenuItem("滤镜");
+            ToolStripMenuItem gray = new ToolStripMenuItem("灰度");
+            gray.Click += delegate { ApplyMatrix(ColorMatrixForGray()); };
+            filter.DropDownItems.Add(gray);
+            ToolStripMenuItem invert = new ToolStripMenuItem("反色");
+            invert.Click += delegate { ApplyMatrix(ColorMatrixForInvert()); };
+            filter.DropDownItems.Add(invert);
+            menu.Items.Add(filter);
+
+            ToolStripMenuItem alwaysTop = new ToolStripMenuItem("总在最前");
+            alwaysTop.CheckOnClick = true;
+            alwaysTop.Checked = true;
+            alwaysTop.CheckedChanged += delegate { TopMost = alwaysTop.Checked; };
+            menu.Items.Add(alwaysTop);
+
+            ToolStripMenuItem solo = new ToolStripMenuItem("隐藏其他贴图");
+            solo.CheckOnClick = true;
+            solo.CheckedChanged += delegate
+            {
+                foreach (PinForm p in OpenPins)
+                    if (p != this) p.Visible = !solo.Checked;
+            };
+            menu.Items.Add(solo);
+
+            menu.Items.Add(new ToolStripSeparator());
+
             ToolStripMenuItem close = new ToolStripMenuItem("关闭贴图");
             close.Click += delegate { Close(); };
             menu.Items.Add(close);
 
             ContextMenuStrip = menu;
+        }
+
+        private void RotateBitmap(RotateFlipType type)
+        {
+            try
+            {
+                Bitmap next = new Bitmap(_bmp);
+                next.RotateFlip(type);
+                ReplaceBitmap(next);
+            }
+            catch
+            {
+            }
+        }
+
+        private void ApplyMatrix(ColorMatrix matrix)
+        {
+            try
+            {
+                Bitmap next = new Bitmap(_bmp.Width, _bmp.Height, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(next))
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(matrix);
+                    g.DrawImage(_bmp, new Rectangle(0, 0, next.Width, next.Height),
+                        0, 0, _bmp.Width, _bmp.Height, GraphicsUnit.Pixel, ia);
+                }
+                ReplaceBitmap(next);
+            }
+            catch
+            {
+            }
+        }
+
+        private void ReplaceBitmap(Bitmap next)
+        {
+            Bitmap old = _bmp;
+            _bmp = next;
+            if (old != null) old.Dispose();
+            ApplyScale();
+        }
+
+        private static ColorMatrix ColorMatrixForGray()
+        {
+            return new ColorMatrix(new float[][]
+            {
+                new float[] { 0.299f, 0.299f, 0.299f, 0, 0 },
+                new float[] { 0.587f, 0.587f, 0.587f, 0, 0 },
+                new float[] { 0.114f, 0.114f, 0.114f, 0, 0 },
+                new float[] { 0, 0, 0, 1, 0 },
+                new float[] { 0, 0, 0, 0, 1 }
+            });
+        }
+
+        private static ColorMatrix ColorMatrixForInvert()
+        {
+            return new ColorMatrix(new float[][]
+            {
+                new float[] { -1, 0, 0, 0, 0 },
+                new float[] { 0, -1, 0, 0, 0 },
+                new float[] { 0, 0, -1, 0, 0 },
+                new float[] { 0, 0, 0, 1, 0 },
+                new float[] { 1, 1, 1, 0, 1 }
+            });
         }
 
         private void ApplyScale()

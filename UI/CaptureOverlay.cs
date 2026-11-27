@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Text;
 using System.Windows.Forms;
 
 namespace SnapPin
@@ -31,6 +34,21 @@ namespace SnapPin
         private Rectangle _dragRect;
         private Point _dragPoint;
 
+        private IntPtr _hoverWnd;
+        private Rectangle _hoverRect = Rectangle.Empty;
+        private string _hoverTitle = "";
+        private Rectangle _pendingHover = Rectangle.Empty;
+        private Point _pendingPoint;
+
+        private sealed class WinEntry
+        {
+            public IntPtr Handle;
+            public Rectangle Rect;
+            public string Title;
+        }
+
+        private readonly List<WinEntry> _windows = new List<WinEntry>();
+
         private readonly Font _badgeFont = new Font("Consolas", 9f, FontStyle.Bold);
         private readonly Font _tipFont = new Font("Microsoft YaHei", 9f);
 
@@ -59,6 +77,95 @@ namespace SnapPin
 
             _cursor = NativeMethods.CursorPosition();
             _cursor = new Point(_cursor.X - screenBounds.X, _cursor.Y - screenBounds.Y);
+
+            CollectWindows();
+        }
+
+        private void CollectWindows()
+        {
+            uint ownPid = (uint)Process.GetCurrentProcess().Id;
+
+            NativeMethods.EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                if (!NativeMethods.IsWindowVisible(h)) return true;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(h, out pid);
+                if (pid == ownPid) return true;
+
+                NativeMethods.RECT r;
+                if (!NativeMethods.GetWindowRect(h, out r)) return true;
+
+                int w = r.Right - r.Left;
+                int hgt = r.Bottom - r.Top;
+                if (w < 8 || hgt < 8) return true;
+
+                StringBuilder cls = new StringBuilder(64);
+                NativeMethods.GetClassName(h, cls, cls.Capacity);
+                string c = cls.ToString();
+                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" ||
+                    c == "Windows.UI.Core.CoreWindow" || c == "ForegroundStaging")
+                    return true;
+
+                Rectangle rect = Rectangle.FromLTRB(
+                    r.Left - _screenBounds.X, r.Top - _screenBounds.Y,
+                    r.Right - _screenBounds.X, r.Bottom - _screenBounds.Y);
+                rect.Intersect(new Rectangle(0, 0, _screenBounds.Width, _screenBounds.Height));
+                if (rect.Width < 8 || rect.Height < 8) return true;
+
+                StringBuilder title = new StringBuilder(256);
+                NativeMethods.GetWindowText(h, title, title.Capacity);
+
+                _windows.Add(new WinEntry
+                {
+                    Handle = h,
+                    Rect = rect,
+                    Title = title.ToString()
+                });
+                return true;
+            }, IntPtr.Zero);
+        }
+
+        private void UpdateHover(Point client)
+        {
+            if (_mode != CaptureMode.Rect || _sel.Width > 1)
+            {
+                if (_hoverRect != Rectangle.Empty)
+                {
+                    _hoverRect = Rectangle.Empty;
+                    _hoverWnd = IntPtr.Zero;
+                    _hoverTitle = "";
+                }
+                return;
+            }
+
+            Point screen = new Point(client.X + _screenBounds.X, client.Y + _screenBounds.Y);
+            WinEntry best = null;
+            long bestArea = long.MaxValue;
+
+            foreach (WinEntry e in _windows)
+            {
+                if (!e.Rect.Contains(screen)) continue;
+                long area = (long)e.Rect.Width * e.Rect.Height;
+                if (area < bestArea)
+                {
+                    bestArea = area;
+                    best = e;
+                }
+            }
+
+            if (best == null)
+            {
+                _hoverRect = Rectangle.Empty;
+                _hoverTitle = "";
+                _hoverWnd = IntPtr.Zero;
+            }
+            else
+            {
+                _hoverRect = best.Rect;
+                _hoverTitle = best.Title;
+                _hoverWnd = best.Handle;
+            }
         }
 
         protected override void OnShown(EventArgs e)
@@ -94,6 +201,10 @@ namespace SnapPin
             {
                 using (SolidBrush dim = new SolidBrush(Color.FromArgb(115, 0, 0, 0)))
                     g.FillRectangle(dim, ClientRectangle);
+
+                if (_hoverRect.Width > 1 && _hoverRect.Height > 1)
+                    DrawWindowHint(g);
+
                 DrawTip(g);
             }
 
@@ -193,6 +304,27 @@ namespace SnapPin
                 g.DrawString(tip, _tipFont, fg, x + 12, y + 7);
         }
 
+        private void DrawWindowHint(Graphics g)
+        {
+            using (Pen p = new Pen(Accent, 2f))
+                g.DrawRectangle(p, _hoverRect);
+
+            string text = (_hoverTitle.Length > 0 ? _hoverTitle + "   " : "") +
+                          _hoverRect.Width + " × " + _hoverRect.Height;
+            SizeF sz = g.MeasureString(text, _tipFont);
+            int w = (int)sz.Width + 16;
+            int h = (int)sz.Height + 10;
+            int x = _hoverRect.X + 6;
+            int y = _hoverRect.Y - h - 8;
+            if (y < 4) y = _hoverRect.Y + 6;
+            if (x + w > ClientSize.Width) x = ClientSize.Width - w - 4;
+
+            Rectangle box = new Rectangle(x, y, w, h);
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(220, 20, 20, 20)))
+                g.FillRectangle(bg, box);
+            g.DrawString(text, _tipFont, Brushes.White, x + 8, y + 5);
+        }
+
         private void DrawMagnifier(Graphics g)
         {
             const int boxSize = 148;
@@ -264,6 +396,11 @@ namespace SnapPin
 
             if (e.Button != MouseButtons.Left) return;
 
+            _pendingHover = (_sel.Width <= 1 && _mode == CaptureMode.Rect)
+                ? _hoverRect
+                : Rectangle.Empty;
+            _pendingPoint = e.Location;
+
             if (_sel.Width > 1)
             {
                 int hit = HitHandle(e.Location);
@@ -312,6 +449,7 @@ namespace SnapPin
             else
             {
                 UpdateCursor(e.Location);
+                UpdateHover(e.Location);
             }
 
             Invalidate();
@@ -324,10 +462,22 @@ namespace SnapPin
             if (_dragging)
             {
                 _dragging = false;
-                _sel = Normalize(_anchor, e.Location);
-                if (_sel.Width < 3 || _sel.Height < 3)
-                    _sel = Rectangle.Empty;
+
+                int dx = Math.Abs(e.X - _pendingPoint.X);
+                int dy = Math.Abs(e.Y - _pendingPoint.Y);
+                if (_pendingHover.Width > 1 && dx < 4 && dy < 4)
+                {
+                    _sel = _pendingHover;
+                }
+                else
+                {
+                    _sel = Normalize(_anchor, e.Location);
+                    if (_sel.Width < 3 || _sel.Height < 3)
+                        _sel = Rectangle.Empty;
+                }
             }
+
+            _pendingHover = Rectangle.Empty;
 
             _moving = false;
             _resizing = false;
