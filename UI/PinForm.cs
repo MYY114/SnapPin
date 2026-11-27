@@ -17,13 +17,33 @@ namespace SnapPin
         private Bitmap _bmp;
         private double _scale = 1.0;
         private double _opacity = 1.0;
+        private bool _clickThrough;
+        private ToolStripMenuItem _throughItem;
 
         private bool _dragging;
         private bool _resizing;
         private Point _dragPoint;
         private Size _dragSize;
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                if (_clickThrough || _opacity < 0.999)
+                    cp.ExStyle |= NativeMethods.WS_EX_LAYERED;
+                if (_clickThrough)
+                    cp.ExStyle |= NativeMethods.WS_EX_TRANSPARENT;
+                return cp;
+            }
+        }
+
         public PinForm(Bitmap image)
+            : this(image, null)
+        {
+        }
+
+        public PinForm(Bitmap image, Rectangle? screenRect)
         {
             _bmp = image;
 
@@ -39,21 +59,31 @@ namespace SnapPin
             AppSettings cfg = AppSettings.Current;
             _opacity = Math.Max(0.2, Math.Min(1.0, cfg.PinOpacity / 100.0));
 
-            Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-            double fit = Math.Min(1.0, Math.Min((wa.Width * 0.8) / _bmp.Width, (wa.Height * 0.8) / _bmp.Height));
-            if (fit < 0.15) fit = 0.15;
-            _scale = fit;
+            if (screenRect.HasValue)
+            {
+                // 从截图工具条点“贴图”时，贴图必须回到原来的选区位置，而不是鼠标右下角。
+                _scale = 1.0;
+                ApplyScale();
+                Location = new Point(screenRect.Value.Left - 1, screenRect.Value.Top - 1);
+            }
+            else
+            {
+                Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                double fit = Math.Min(1.0, Math.Min((wa.Width * 0.8) / _bmp.Width, (wa.Height * 0.8) / _bmp.Height));
+                if (fit < 0.15) fit = 0.15;
+                _scale = fit;
 
-            ApplyScale();
+                ApplyScale();
 
-            Point cursor = Cursor.Position;
-            int x = cursor.X + 24;
-            int y = cursor.Y + 24;
-            if (x + Width > wa.Right) x = wa.Right - Width;
-            if (y + Height > wa.Bottom) y = wa.Bottom - Height;
-            if (x < wa.Left) x = wa.Left;
-            if (y < wa.Top) y = wa.Top;
-            Location = new Point(x, y);
+                Point cursor = Cursor.Position;
+                int x = cursor.X + 24;
+                int y = cursor.Y + 24;
+                if (x + Width > wa.Right) x = wa.Right - Width;
+                if (y + Height > wa.Bottom) y = wa.Bottom - Height;
+                if (x < wa.Left) x = wa.Left;
+                if (y < wa.Top) y = wa.Top;
+                Location = new Point(x, y);
+            }
 
             BuildMenu();
 
@@ -136,6 +166,18 @@ namespace SnapPin
             alwaysTop.CheckedChanged += delegate { TopMost = alwaysTop.Checked; };
             menu.Items.Add(alwaysTop);
 
+            ToolStripMenuItem through = new ToolStripMenuItem(
+                "鼠标穿透（" + AppSettings.Current.PassThroughHotkey + "）");
+            through.CheckOnClick = true;
+            through.Checked = _clickThrough;
+            through.CheckedChanged += delegate
+            {
+                if (through.Checked != _clickThrough)
+                    SetClickThrough(through.Checked);
+            };
+            _throughItem = through;
+            menu.Items.Add(through);
+
             ToolStripMenuItem solo = new ToolStripMenuItem("隐藏其他贴图");
             solo.CheckOnClick = true;
             solo.CheckedChanged += delegate
@@ -152,6 +194,55 @@ namespace SnapPin
             menu.Items.Add(close);
 
             ContextMenuStrip = menu;
+        }
+
+        /// <summary>切换鼠标所在贴图的穿透状态；没有贴图时返回提示文字。</summary>
+        public static string ToggleClickThroughAtCursor()
+        {
+            Point cursor = NativeMethods.CursorPosition();
+            PinForm target = null;
+            for (int i = OpenPins.Count - 1; i >= 0; i--)
+            {
+                PinForm pin = OpenPins[i];
+                if (!pin.IsDisposed && pin.Visible && pin.Bounds.Contains(cursor))
+                {
+                    target = pin;
+                    break;
+                }
+            }
+
+            if (target == null)
+                return "请把鼠标移到要穿透的贴图上，再按鼠标穿透快捷键。";
+
+            target.SetClickThrough(!target._clickThrough);
+            return target._clickThrough
+                ? "已开启鼠标穿透，点击会落到下层窗口；再按一次即可关闭。"
+                : "已关闭鼠标穿透，贴图恢复可点击。";
+        }
+
+        public void SetClickThrough(bool enabled)
+        {
+            if (_clickThrough == enabled) return;
+            _clickThrough = enabled;
+
+            if (IsHandleCreated)
+            {
+                UpdateStyles();
+                if (_clickThrough || _opacity < 0.999)
+                {
+                    byte alpha = (byte)Math.Max(1, Math.Min(255, (int)Math.Round(_opacity * 255)));
+                    NativeMethods.SetLayeredWindowAttributes(Handle, 0, alpha, NativeMethods.LWA_ALPHA);
+                }
+            }
+
+            if (_throughItem != null)
+            {
+                _throughItem.Checked = enabled;
+                _throughItem.Text = enabled
+                    ? "鼠标穿透：已开启（" + AppSettings.Current.PassThroughHotkey + "）"
+                    : "鼠标穿透（" + AppSettings.Current.PassThroughHotkey + "）";
+            }
+            Invalidate();
         }
 
         private void RotateBitmap(RotateFlipType type)

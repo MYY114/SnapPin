@@ -20,6 +20,7 @@ namespace SnapPin
         public string ColorHotkey = "F4";
         public string RulerHotkey = "F6";
         public string MagnifierHotkey = "F7";
+        public string PassThroughHotkey = "Ctrl+Shift+T";
 
         public string SaveDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SnapPin");
@@ -64,6 +65,7 @@ namespace SnapPin
                         case "hotkey.color": s.ColorHotkey = val; break;
                         case "hotkey.ruler": s.RulerHotkey = val; break;
                         case "hotkey.magnifier": s.MagnifierHotkey = val; break;
+                        case "hotkey.passthrough": s.PassThroughHotkey = val; break;
                         case "save.dir": if (val.Length > 0) s.SaveDir = val; break;
                         case "auto.start": s.AutoStart = val == "1"; break;
                         case "capture.cursor": s.CaptureCursor = val == "1"; break;
@@ -100,6 +102,7 @@ namespace SnapPin
                 lines.Add("hotkey.color=" + ColorHotkey);
                 lines.Add("hotkey.ruler=" + RulerHotkey);
                 lines.Add("hotkey.magnifier=" + MagnifierHotkey);
+                lines.Add("hotkey.passthrough=" + PassThroughHotkey);
                 lines.Add("save.dir=" + SaveDir);
                 lines.Add("auto.start=" + (AutoStart ? "1" : "0"));
                 lines.Add("capture.cursor=" + (CaptureCursor ? "1" : "0"));

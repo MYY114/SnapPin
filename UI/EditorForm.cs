@@ -21,7 +21,8 @@ namespace SnapPin
         Text,
         Mosaic,
         Number,
-        Highlight
+        Highlight,
+        Eraser
     }
 
     internal sealed class DoubleBufferedPanel : Panel

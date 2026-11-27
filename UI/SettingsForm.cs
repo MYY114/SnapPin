@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>设置窗：四组全局热键（按键即录）、保存目录、开机启动、贴图初始透明度。</summary>
+    /// <summary>设置窗：全局热键（按键即录）、保存目录、开机启动、贴图初始透明度。</summary>
     internal sealed class SettingsForm : Form
     {
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
@@ -16,6 +16,7 @@ namespace SnapPin
         private readonly TextBox _colorBox = new TextBox();
         private readonly TextBox _rulerBox = new TextBox();
         private readonly TextBox _magnifierBox = new TextBox();
+        private readonly TextBox _passThroughBox = new TextBox();
         private readonly TextBox _dirBox = new TextBox();
         private readonly CheckBox _autoStart = new CheckBox();
         private readonly CheckBox _captureCursor = new CheckBox();
@@ -28,44 +29,67 @@ namespace SnapPin
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(452, 396);
+            ClientSize = new Size(560, 516);
             Font = new Font("Microsoft YaHei", 9f);
             BackColor = Color.FromArgb(250, 250, 252);
 
             AppSettings cfg = AppSettings.Current;
 
-            AddLabel("区域截图热键", 18, 20);
-            SetupHotkeyBox(_captureBox, 168, 16, cfg.CaptureHotkey);
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.Padding = new Padding(16, 14, 16, 14);
+            root.ColumnCount = 3;
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180f));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84f));
+            root.RowCount = 13;
+            for (int i = 0; i < 12; i++)
+                root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
+            Controls.Add(root);
 
-            AddLabel("贴图热键（剪贴板图片）", 18, 54);
-            SetupHotkeyBox(_pinBox, 168, 50, cfg.PinHotkey);
+            Label section = new Label();
+            section.Text = "全局热键";
+            section.Font = new Font(Font, FontStyle.Bold);
+            section.AutoSize = true;
+            section.Margin = new Padding(0, 0, 0, 4);
+            root.Controls.Add(section, 0, 0);
+            root.SetColumnSpan(section, 3);
 
-            AddLabel("长截图热键", 18, 88);
-            SetupHotkeyBox(_scrollBox, 168, 84, cfg.ScrollHotkey);
-
-            AddLabel("取色热键", 18, 122);
-            SetupHotkeyBox(_colorBox, 168, 118, cfg.ColorHotkey);
-
-            AddLabel("屏幕标尺热键", 18, 156);
-            SetupHotkeyBox(_rulerBox, 168, 152, cfg.RulerHotkey);
-
-            AddLabel("放大镜热键", 18, 190);
-            SetupHotkeyBox(_magnifierBox, 168, 186, cfg.MagnifierHotkey);
+            int row = 1;
+            AddHotkeyRow(root, row++, "区域截图热键", _captureBox, cfg.CaptureHotkey);
+            AddHotkeyRow(root, row++, "贴图热键（剪贴板图片）", _pinBox, cfg.PinHotkey);
+            AddHotkeyRow(root, row++, "长截图热键", _scrollBox, cfg.ScrollHotkey);
+            AddHotkeyRow(root, row++, "取色热键", _colorBox, cfg.ColorHotkey);
+            AddHotkeyRow(root, row++, "屏幕标尺热键", _rulerBox, cfg.RulerHotkey);
+            AddHotkeyRow(root, row++, "放大镜热键", _magnifierBox, cfg.MagnifierHotkey);
+            AddHotkeyRow(root, row++, "鼠标穿透（贴图）", _passThroughBox, cfg.PassThroughHotkey);
 
             Label tip = new Label();
-            tip.SetBounds(18, 224, 418, 20);
-            tip.Text = "点进输入框后直接按组合键即可录制，例如 F1、Ctrl+Alt+A、Shift+Win+S";
+            tip.Text = "点进热键框后直接按组合键，例如 F1、Ctrl+Alt+A、Shift+Win+S。";
+            tip.AutoSize = true;
             tip.ForeColor = Color.FromArgb(120, 120, 126);
-            Controls.Add(tip);
+            tip.Margin = new Padding(0, 4, 0, 6);
+            root.Controls.Add(tip, 0, row);
+            root.SetColumnSpan(tip, 3);
+            row++;
 
-            AddLabel("图片保存目录", 18, 256);
-            _dirBox.SetBounds(120, 252, 240, 25);
+            Label dirLabel = new Label();
+            dirLabel.Text = "图片保存目录";
+            dirLabel.AutoSize = true;
+            dirLabel.Anchor = AnchorStyles.Left;
+            dirLabel.Margin = new Padding(0, 8, 12, 0);
+            root.Controls.Add(dirLabel, 0, row);
+
+            _dirBox.Dock = DockStyle.Fill;
             _dirBox.Text = cfg.SaveDir;
-            Controls.Add(_dirBox);
+            _dirBox.Margin = new Padding(0, 4, 8, 4);
+            root.Controls.Add(_dirBox, 1, row);
 
             Button browse = new Button();
-            browse.SetBounds(366, 251, 70, 27);
             browse.Text = "浏览…";
+            browse.Dock = DockStyle.Fill;
+            browse.Margin = new Padding(0, 4, 0, 4);
             browse.Click += delegate
             {
                 using (FolderBrowserDialog dlg = new FolderBrowserDialog())
@@ -74,69 +98,105 @@ namespace SnapPin
                     if (dlg.ShowDialog(this) == DialogResult.OK) _dirBox.Text = dlg.SelectedPath;
                 }
             };
-            Controls.Add(browse);
+            root.Controls.Add(browse, 2, row);
+            row++;
 
-            _autoStart.SetBounds(18, 290, 200, 24);
+            FlowLayoutPanel checks = new FlowLayoutPanel();
+            checks.Dock = DockStyle.Fill;
+            checks.AutoSize = true;
+            checks.WrapContents = false;
+            checks.Margin = new Padding(0, 6, 0, 0);
+            _autoStart.AutoSize = true;
             _autoStart.Text = "开机自动启动";
             _autoStart.Checked = cfg.AutoStart;
-            Controls.Add(_autoStart);
-
-            _captureCursor.SetBounds(18, 316, 200, 24);
+            _autoStart.Margin = new Padding(0, 2, 30, 2);
+            checks.Controls.Add(_autoStart);
+            _captureCursor.AutoSize = true;
             _captureCursor.Text = "截图时包含鼠标指针";
             _captureCursor.Checked = cfg.CaptureCursor;
-            Controls.Add(_captureCursor);
+            _captureCursor.Margin = new Padding(0, 2, 0, 2);
+            checks.Controls.Add(_captureCursor);
+            root.Controls.Add(checks, 0, row);
+            root.SetColumnSpan(checks, 3);
+            row++;
 
-            AddLabel("贴图初始透明度 %", 240, 290);
-            _opacity.SetBounds(360, 288, 76, 25);
+            Label opacityLabel = new Label();
+            opacityLabel.Text = "贴图初始透明度 %";
+            opacityLabel.AutoSize = true;
+            opacityLabel.Anchor = AnchorStyles.Left;
+            opacityLabel.Margin = new Padding(0, 5, 12, 0);
+            root.Controls.Add(opacityLabel, 0, row);
+
             _opacity.Minimum = 20;
             _opacity.Maximum = 100;
             _opacity.Value = Math.Max(20, Math.Min(100, cfg.PinOpacity));
-            Controls.Add(_opacity);
+            _opacity.Width = 90;
+            _opacity.Anchor = AnchorStyles.Left;
+            _opacity.Margin = new Padding(0, 4, 0, 4);
+            root.Controls.Add(_opacity, 1, row);
+            row++;
+
+            FlowLayoutPanel buttons = new FlowLayoutPanel();
+            buttons.Dock = DockStyle.Fill;
+            buttons.FlowDirection = FlowDirection.RightToLeft;
+            buttons.WrapContents = false;
+            buttons.Margin = new Padding(0, 6, 0, 0);
 
             Button ok = new Button();
-            ok.SetBounds(272, 348, 88, 32);
+            ok.Size = new Size(88, 32);
             ok.Text = "保存";
             ok.FlatStyle = FlatStyle.Flat;
             ok.FlatAppearance.BorderSize = 0;
             ok.BackColor = Accent;
             ok.ForeColor = Color.White;
+            ok.Margin = new Padding(0, 0, 8, 0);
             ok.Click += delegate { SaveAndClose(); };
-            Controls.Add(ok);
+            buttons.Controls.Add(ok);
 
             Button cancel = new Button();
-            cancel.SetBounds(366, 348, 70, 32);
+            cancel.Size = new Size(70, 32);
             cancel.Text = "取消";
             cancel.FlatStyle = FlatStyle.Flat;
             cancel.FlatAppearance.BorderColor = Color.FromArgb(180, 180, 186);
+            cancel.Margin = new Padding(0, 0, 0, 0);
             cancel.Click += delegate
             {
                 DialogResult = DialogResult.Cancel;
                 Close();
             };
-            Controls.Add(cancel);
+            buttons.Controls.Add(cancel);
+
+            root.Controls.Add(buttons, 0, row);
+            root.SetColumnSpan(buttons, 3);
 
             AcceptButton = null;
             CancelButton = cancel;
         }
 
-        private void AddLabel(string text, int x, int y)
+        private void AddHotkeyRow(TableLayoutPanel table, int row, string text, TextBox box, string value)
         {
             Label label = new Label();
-            label.SetBounds(x, y + 4, 160, 20);
             label.Text = text;
-            Controls.Add(label);
+            label.AutoSize = true;
+            label.Anchor = AnchorStyles.Left;
+            label.Margin = new Padding(0, 7, 12, 0);
+            table.Controls.Add(label, 0, row);
+
+            SetupHotkeyBox(box, value);
+            table.Controls.Add(box, 1, row);
         }
 
-        private void SetupHotkeyBox(TextBox box, int x, int y, string value)
+        private void SetupHotkeyBox(TextBox box, string value)
         {
-            box.SetBounds(x, y, 150, 25);
+            box.Dock = DockStyle.Fill;
+            box.Margin = new Padding(0, 4, 0, 4);
             box.Text = value;
             box.ReadOnly = true;
             box.ShortcutsEnabled = false;
+            box.TextAlign = HorizontalAlignment.Left;
             box.KeyDown += HotkeyBoxKeyDown;
             box.Enter += delegate { box.BackColor = Color.FromArgb(232, 242, 254); };
             box.Leave += delegate { box.BackColor = SystemColors.Window; };
-            Controls.Add(box);
         }
 
         private void HotkeyBoxKeyDown(object sender, KeyEventArgs e)
@@ -179,8 +239,9 @@ namespace SnapPin
         private void SaveAndClose()
         {
             string[] texts = { _captureBox.Text.Trim(), _pinBox.Text.Trim(), _scrollBox.Text.Trim(),
-                _colorBox.Text.Trim(), _rulerBox.Text.Trim(), _magnifierBox.Text.Trim() };
-            string[] names = { "区域截图", "贴图", "长截图", "取色", "屏幕标尺", "放大镜" };
+                _colorBox.Text.Trim(), _rulerBox.Text.Trim(), _magnifierBox.Text.Trim(),
+                _passThroughBox.Text.Trim() };
+            string[] names = { "区域截图", "贴图", "长截图", "取色", "屏幕标尺", "放大镜", "鼠标穿透" };
 
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < texts.Length; i++)
@@ -207,6 +268,7 @@ namespace SnapPin
             cfg.ColorHotkey = texts[3];
             cfg.RulerHotkey = texts[4];
             cfg.MagnifierHotkey = texts[5];
+            cfg.PassThroughHotkey = texts[6];
             cfg.SaveDir = _dirBox.Text.Trim();
             cfg.AutoStart = _autoStart.Checked;
             cfg.CaptureCursor = _captureCursor.Checked;

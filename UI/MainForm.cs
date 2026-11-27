@@ -14,6 +14,7 @@ namespace SnapPin
         private const int IdColor = 4;
         private const int IdRuler = 5;
         private const int IdMagnifier = 6;
+        private const int IdPassThrough = 7;
 
         private readonly NotifyIcon _tray = new NotifyIcon();
         private readonly List<ToolStripMenuItem> _hotkeyItems = new List<ToolStripMenuItem>();
@@ -88,6 +89,11 @@ namespace SnapPin
             menu.Items.Add(pin);
             _hotkeyItems.Add(pin);
 
+            ToolStripMenuItem through = new ToolStripMenuItem("切换贴图鼠标穿透");
+            through.Click += delegate { TogglePinPassthrough(); };
+            menu.Items.Add(through);
+            _hotkeyItems.Add(through);
+
             ToolStripMenuItem color = new ToolStripMenuItem("取色器");
             color.Click += delegate { DoColorPicker(); };
             menu.Items.Add(color);
@@ -125,14 +131,15 @@ namespace SnapPin
         private void RefreshMenuText()
         {
             AppSettings cfg = AppSettings.Current;
-            if (_hotkeyItems.Count == 6)
+            if (_hotkeyItems.Count == 7)
             {
                 _hotkeyItems[0].Text = "区域截图    " + cfg.CaptureHotkey;
                 _hotkeyItems[1].Text = "滚动长截图    " + cfg.ScrollHotkey;
                 _hotkeyItems[2].Text = "贴图（剪贴板图片）    " + cfg.PinHotkey;
-                _hotkeyItems[3].Text = "取色器    " + cfg.ColorHotkey;
-                _hotkeyItems[4].Text = "屏幕标尺    " + cfg.RulerHotkey;
-                _hotkeyItems[5].Text = "放大镜    " + cfg.MagnifierHotkey;
+                _hotkeyItems[3].Text = "切换贴图鼠标穿透    " + cfg.PassThroughHotkey;
+                _hotkeyItems[4].Text = "取色器    " + cfg.ColorHotkey;
+                _hotkeyItems[5].Text = "屏幕标尺    " + cfg.RulerHotkey;
+                _hotkeyItems[6].Text = "放大镜    " + cfg.MagnifierHotkey;
             }
         }
 
@@ -146,6 +153,7 @@ namespace SnapPin
                 NativeMethods.UnregisterHotKey(Handle, IdColor);
                 NativeMethods.UnregisterHotKey(Handle, IdRuler);
                 NativeMethods.UnregisterHotKey(Handle, IdMagnifier);
+                NativeMethods.UnregisterHotKey(Handle, IdPassThrough);
                 _registered = false;
             }
 
@@ -158,6 +166,7 @@ namespace SnapPin
             HotkeyDef color = HotkeyDef.Parse(cfg.ColorHotkey);
             HotkeyDef ruler = HotkeyDef.Parse(cfg.RulerHotkey);
             HotkeyDef magnifier = HotkeyDef.Parse(cfg.MagnifierHotkey);
+            HotkeyDef passThrough = HotkeyDef.Parse(cfg.PassThroughHotkey);
 
             if (!cap.Register(Handle, IdCapture)) failed.Add("区域截图 " + cfg.CaptureHotkey);
             if (!pin.Register(Handle, IdPin)) failed.Add("贴图 " + cfg.PinHotkey);
@@ -165,6 +174,7 @@ namespace SnapPin
             if (!color.Register(Handle, IdColor)) failed.Add("取色 " + cfg.ColorHotkey);
             if (!ruler.Register(Handle, IdRuler)) failed.Add("屏幕标尺 " + cfg.RulerHotkey);
             if (!magnifier.Register(Handle, IdMagnifier)) failed.Add("放大镜 " + cfg.MagnifierHotkey);
+            if (!passThrough.Register(Handle, IdPassThrough)) failed.Add("鼠标穿透 " + cfg.PassThroughHotkey);
 
             _registered = true;
             RefreshMenuText();
@@ -186,6 +196,7 @@ namespace SnapPin
                 case IdColor: DoColorPicker(); break;
                 case IdRuler: DoRuler(); break;
                 case IdMagnifier: DoMagnifier(); break;
+                case IdPassThrough: TogglePinPassthrough(); break;
             }
         }
 
@@ -232,11 +243,14 @@ namespace SnapPin
                     {
                         AppSettings cfg = AppSettings.Current;
                         Rectangle r = overlay.SelectedScreenRect;
-                        cfg.LastRect = r.X + "," + r.Y + "," + r.Width + "," + r.Height;
-                        cfg.Save();
+                        if (r.Width > 1 && r.Height > 1)
+                        {
+                            cfg.LastRect = r.X + "," + r.Y + "," + r.Width + "," + r.Height;
+                            cfg.Save();
+                        }
 
-                        EditorForm editor = new EditorForm(overlay.SelectedBitmap);
-                        editor.Show();
+                        if (!string.IsNullOrEmpty(overlay.ResultMessage))
+                            Toast(overlay.ResultMessage);
                     }
                     else
                     {
@@ -293,18 +307,25 @@ namespace SnapPin
 
             try
             {
-                Rectangle bounds = ScreenCapture.VirtualBounds();
+                Rectangle virtualBounds = ScreenCapture.VirtualBounds();
                 Rectangle rect = new Rectangle(x, y, w, h);
-                rect.Intersect(bounds);
+                rect.Intersect(virtualBounds);
                 if (rect.Width < 2 || rect.Height < 2)
                 {
                     Toast("上次的截屏区域已经不在屏幕范围内了。");
                     return;
                 }
 
-                Bitmap shot = ScreenCapture.Capture(rect, cfg.CaptureCursor);
-                EditorForm editor = new EditorForm(shot);
-                editor.Show();
+                Rectangle bounds;
+                Bitmap shot = ScreenCapture.CaptureVirtualScreen(out bounds, cfg.CaptureCursor);
+                Rectangle screenRect = rect;
+                using (CaptureOverlay overlay = new CaptureOverlay(shot, bounds, CaptureMode.Rect, screenRect))
+                {
+                    shot = null;
+                    overlay.ShowDialog();
+                    if (overlay.Confirmed && !string.IsNullOrEmpty(overlay.ResultMessage))
+                        Toast(overlay.ResultMessage);
+                }
             }
             catch (Exception ex)
             {
@@ -409,6 +430,12 @@ namespace SnapPin
             }
         }
 
+        private void TogglePinPassthrough()
+        {
+            string message = PinForm.ToggleClickThroughAtCursor();
+            Toast(message);
+        }
+
         private void Toast(string message)
         {
             try
@@ -431,6 +458,7 @@ namespace SnapPin
                 NativeMethods.UnregisterHotKey(Handle, IdColor);
                 NativeMethods.UnregisterHotKey(Handle, IdRuler);
                 NativeMethods.UnregisterHotKey(Handle, IdMagnifier);
+                NativeMethods.UnregisterHotKey(Handle, IdPassThrough);
             }
             catch
             {

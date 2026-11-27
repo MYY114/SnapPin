@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Text;
 using System.Windows.Forms;
 
@@ -23,6 +24,7 @@ namespace SnapPin
         private readonly Bitmap _screen;
         private readonly Rectangle _screenBounds;
         private readonly CaptureMode _mode;
+        private readonly Rectangle _presetSelection;
 
         private Rectangle _sel = Rectangle.Empty;
         private Point _anchor;
@@ -40,11 +42,67 @@ namespace SnapPin
         private Rectangle _pendingHover = Rectangle.Empty;
         private Point _pendingPoint;
 
+        // ── 内嵌标注（不弹独立编辑器）──
+        private Bitmap _work;
+        private Bitmap _base;
+        private bool _editing;
+        private EditorTool _tool = EditorTool.Rect;
+        private EditorTool _shapeTool = EditorTool.Rect;
+        private EditorTool _arrowTool = EditorTool.Arrow;
+        private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
+        private int _width = 3;
+        private bool _dash;
+        private bool _shapeFill;
+        private bool _textFill;
+        private bool _textBold;
+        private bool _textItalic;
+        private string _fontFamily = "Microsoft YaHei UI";
+        private float _fontSize = 22f;
+        private bool _drawingEdit;
+        private bool _editResizing;
+        private int _editResizeHandle = -1;
+        private Rectangle _editResizeSourceSel;
+        private Bitmap _editResizeSourceWork;
+        private Point _editResizePoint;
+        private Point _p1;
+        private Point _p2;
+        private Point _last;
+        private int _numberNext = 1;
+        private readonly List<Bitmap> _editUndo = new List<Bitmap>();
+        private readonly List<Bitmap> _editRedo = new List<Bitmap>();
+        private EditorToolbar _toolbar;
+        private EditorOptionsBar _optionsBar;
+        private TextBox _textInput;
+        private Point _textPos;
+        private Timer _caretTimer;
+        private bool _caretOn = true;
+        private ContextMenuStrip _optionsMenu;
+        public string ResultMessage { get; private set; }
+
+        private static readonly string[] EditPalette =
+        {
+            "E53935", "FB8C00", "FDD835", "43A047", "00ACC1",
+            "1E88E5", "8E24AA", "212121", "FFFFFF",
+            "FFCDD2", "FFE0B2", "FFF9C4", "C8E6C9", "B2EBF2",
+            "BBDEFB", "E1BEE7", "9E9E9E", "E0E0E0"
+        };
+
         private sealed class WinEntry
         {
             public IntPtr Handle;
             public Rectangle Rect;
             public string Title;
+        }
+
+        private sealed class MenuColors : ProfessionalColorTable
+        {
+            public override Color MenuBorder { get { return Color.FromArgb(208, 211, 216); } }
+            public override Color MenuItemBorder { get { return Color.FromArgb(210, 226, 246); } }
+            public override Color MenuItemSelected { get { return Color.FromArgb(235, 243, 252); } }
+            public override Color ToolStripDropDownBackground { get { return Color.White; } }
+            public override Color ImageMarginGradientBegin { get { return Color.White; } }
+            public override Color ImageMarginGradientMiddle { get { return Color.White; } }
+            public override Color ImageMarginGradientEnd { get { return Color.White; } }
         }
 
         private readonly List<WinEntry> _windows = new List<WinEntry>();
@@ -58,10 +116,16 @@ namespace SnapPin
         public CaptureMode Mode { get { return _mode; } }
 
         public CaptureOverlay(Bitmap screen, Rectangle screenBounds, CaptureMode mode)
+            : this(screen, screenBounds, mode, Rectangle.Empty)
+        {
+        }
+
+        public CaptureOverlay(Bitmap screen, Rectangle screenBounds, CaptureMode mode, Rectangle presetScreenRect)
         {
             _screen = screen;
             _screenBounds = screenBounds;
             _mode = mode;
+            _presetSelection = presetScreenRect;
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -174,6 +238,20 @@ namespace SnapPin
             Activate();
             BringToFront();
             Cursor = Cursors.Cross;
+
+            if (_mode == CaptureMode.Rect && _presetSelection.Width > 1 && _presetSelection.Height > 1)
+            {
+                Rectangle r = new Rectangle(
+                    _presetSelection.X - _screenBounds.X,
+                    _presetSelection.Y - _screenBounds.Y,
+                    _presetSelection.Width, _presetSelection.Height);
+                r.Intersect(new Rectangle(0, 0, ClientSize.Width, ClientSize.Height));
+                if (r.Width > 8 && r.Height > 8)
+                {
+                    _sel = r;
+                    EnterEditMode();
+                }
+            }
         }
 
         // ───────── 绘制 ─────────
@@ -186,6 +264,12 @@ namespace SnapPin
 
             if (_screen != null)
                 g.DrawImageUnscaled(_screen, 0, 0);
+
+            if (_editing && _work != null)
+            {
+                DrawEditScene(g);
+                return;
+            }
 
             if (_sel.Width > 1 && _sel.Height > 1)
             {
@@ -380,6 +464,12 @@ namespace SnapPin
             base.OnMouseDown(e);
             _cursor = e.Location;
 
+            if (_editing)
+            {
+                EditMouseDown(e);
+                return;
+            }
+
             if (e.Button == MouseButtons.Right)
             {
                 if (_sel.Width > 1)
@@ -432,6 +522,12 @@ namespace SnapPin
             base.OnMouseMove(e);
             _cursor = e.Location;
 
+            if (_editing)
+            {
+                EditMouseMove(e);
+                return;
+            }
+
             if (_dragging)
             {
                 _sel = Normalize(_anchor, e.Location);
@@ -459,6 +555,14 @@ namespace SnapPin
         {
             base.OnMouseUp(e);
 
+            if (_editing)
+            {
+                EditMouseUp(e);
+                return;
+            }
+
+            bool startedNewSelection = _dragging;
+
             if (_dragging)
             {
                 _dragging = false;
@@ -483,25 +587,72 @@ namespace SnapPin
             _resizing = false;
             _handle = -1;
             Invalidate();
+
+            if (_mode == CaptureMode.Rect && startedNewSelection &&
+                !_editing && _sel.Width > 8 && _sel.Height > 8)
+            {
+                EnterEditMode();
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (_editing)
+            {
+                AdjustBrush(e.Delta > 0 ? 1 : -1);
+                return;
+            }
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
+            if (_editing) return;
             if (e.Button == MouseButtons.Left && _sel.Contains(e.Location))
                 Confirm();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (_editing && !(_textInput != null && _textInput.Focused))
+            {
+                if (keyData == Keys.Escape) { Close(); return true; }
+                if (keyData == Keys.Enter) { CopyWork(); return true; }
+                if (keyData == (Keys.Control | Keys.S)) { SaveWork(); return true; }
+                if (keyData == (Keys.Control | Keys.C)) { CopyWork(); return true; }
+                if (keyData == (Keys.Control | Keys.Shift | Keys.C)) { CopyFileWork(); return true; }
+                if (keyData == (Keys.Control | Keys.T)) { PinWork(); return true; }
+                if (keyData == (Keys.Control | Keys.Z)) { UndoWork(); return true; }
+                if (keyData == (Keys.Control | Keys.Y)) { RedoWork(); return true; }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_textInput != null && _textInput.Focused) return;
+
+            if (_editing)
+            {
+                if (e.KeyCode == Keys.Escape) { Close(); }
+                else if (e.KeyCode == Keys.Enter) { CopyWork(); }
+                else if (e.Control && e.KeyCode == Keys.S) { SaveWork(); }
+                else if (e.Control && e.KeyCode == Keys.C) { CopyWork(); }
+                else if (e.Control && e.KeyCode == Keys.T) { PinWork(); }
+                else if (e.Control && e.KeyCode == Keys.Z) { UndoWork(); }
+                return;
+            }
+
             if (e.KeyCode == Keys.Escape)
             {
                 Close();
             }
             else if (e.KeyCode == Keys.Enter)
             {
-                Confirm();
+                if (_mode == CaptureMode.Rect) EnterEditMode();
+                else Confirm();
             }
         }
 
@@ -569,8 +720,1450 @@ namespace SnapPin
             return new Rectangle(left, top, right - left, bottom - top);
         }
 
+        // ───────── 内嵌标注 ─────────
+
+        private void EnterEditMode()
+        {
+            if (_editing) return;
+
+            Rectangle r = _sel;
+            r.Intersect(new Rectangle(0, 0, _screen.Width, _screen.Height));
+            if (r.Width < 8 || r.Height < 8) return;
+
+            if (_work != null) _work.Dispose();
+            if (_base != null) _base.Dispose();
+            _work = _screen.Clone(r, PixelFormat.Format32bppArgb);
+            _base = _screen.Clone(r, PixelFormat.Format32bppArgb);
+            _sel = r;
+            SelectedScreenRect = new Rectangle(r.X + _screenBounds.X, r.Y + _screenBounds.Y,
+                r.Width, r.Height);
+
+            _editing = true;
+            _drawingEdit = false;
+            _numberNext = 1;
+            foreach (Bitmap b in _editUndo) b.Dispose();
+            _editUndo.Clear();
+            foreach (Bitmap b in _editRedo) b.Dispose();
+            _editRedo.Clear();
+
+            BuildToolbar();
+            UpdateToolButtons();
+            ShowOptionsForTool();
+            PositionToolbar();
+            _toolbar.Visible = true;
+            Cursor = Cursors.Cross;
+            Invalidate();
+        }
+
+        private void ExitEditMode()
+        {
+            RemoveTextInput(false);
+            _editing = false;
+            _drawingEdit = false;
+            if (_toolbar != null) _toolbar.Visible = false;
+            if (_optionsBar != null) _optionsBar.Visible = false;
+            if (_work != null)
+            {
+                _work.Dispose();
+                _work = null;
+            }
+            if (_base != null)
+            {
+                _base.Dispose();
+                _base = null;
+            }
+            foreach (Bitmap b in _editUndo) b.Dispose();
+            _editUndo.Clear();
+            foreach (Bitmap b in _editRedo) b.Dispose();
+            _editRedo.Clear();
+            _sel = Rectangle.Empty;
+            Invalidate();
+        }
+
+        private void BuildToolbar()
+        {
+            if (_toolbar != null) return;
+
+            EditorToolbar bar = new EditorToolbar();
+            bar.CommandClicked += delegate(int index) { OnToolbarCommand(index); };
+            bar.CommandRightClicked += delegate(int index) { OnToolbarRightClick(index); };
+            bar.ColorMarkClicked += delegate { ShowOptionsMenu(); };
+            bar.WheelStep += delegate(int step) { AdjustBrush(step); };
+
+            _toolbar = bar;
+            Controls.Add(bar);
+            bar.BringToFront();
+
+            EditorOptionsBar options = new EditorOptionsBar();
+            options.ShapePicked += delegate(EditorTool tool)
+            {
+                _shapeTool = tool;
+                _tool = tool;
+                UpdateToolButtons();
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.ArrowPicked += delegate(EditorTool tool)
+            {
+                _arrowTool = tool;
+                _tool = tool;
+                UpdateToolButtons();
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.ColorPicked += delegate(Color color)
+            {
+                _ink = color;
+                UpdateToolButtons();
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.WidthPicked += delegate(int width)
+            {
+                _width = width;
+                UpdateOptionsBarState();
+                UpdateToolButtons();
+                Invalidate();
+            };
+            options.FillToggled += delegate(bool fill)
+            {
+                _shapeFill = fill;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.DashToggled += delegate(bool dash)
+            {
+                _dash = dash;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.BoldToggled += delegate(bool bold)
+            {
+                _textBold = bold;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.ItalicToggled += delegate(bool italic)
+            {
+                _textItalic = italic;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.TextFillToggled += delegate(bool fill)
+            {
+                _textFill = fill;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.FontFamilyPicked += delegate(string family)
+            {
+                if (!string.IsNullOrEmpty(family)) _fontFamily = family;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.FontSizePicked += delegate(float size)
+            {
+                _fontSize = size;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.WheelStep += delegate(int step) { AdjustBrush(step); };
+
+            _optionsBar = options;
+            options.Visible = false;
+            Controls.Add(options);
+            options.BringToFront();
+        }
+
+        private void OnToolbarCommand(int index)
+        {
+            if (_textInput != null) CommitText();
+
+            switch (index)
+            {
+                case EditorToolbar.IconShape:
+                    _tool = _shapeTool;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconArrow:
+                    _tool = _arrowTool;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconPen:
+                    _tool = EditorTool.Pen;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconMarker:
+                    _tool = EditorTool.Highlight;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconMosaic:
+                    _tool = EditorTool.Mosaic;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconText:
+                    _tool = EditorTool.Text;
+                    Cursor = Cursors.IBeam;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconEraser:
+                    _tool = EditorTool.Eraser;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconUndo:
+                    UndoWork();
+                    return;
+                case EditorToolbar.IconRedo:
+                    RedoWork();
+                    return;
+                case EditorToolbar.IconClose:
+                    Close();
+                    return;
+                case EditorToolbar.IconPin:
+                    PinWork();
+                    return;
+                case EditorToolbar.IconSave:
+                    SaveWork();
+                    return;
+                case EditorToolbar.IconCopy:
+                    CopyWork();
+                    return;
+            }
+
+            UpdateToolButtons();
+        }
+
+        private void OnToolbarMenu(int index)
+        {
+            if (index == EditorToolbar.IconShape)
+            {
+                ShowShapeMenu();
+            }
+            else if (index == EditorToolbar.IconArrow)
+            {
+                ShowArrowMenu();
+            }
+        }
+
+        private void OnToolbarRightClick(int index)
+        {
+            // 二级菜单统一改为左键点击图标右下角的小三角；右键只保留复制为文件。
+            if (index == EditorToolbar.IconCopy)
+            {
+                CopyFileWork();
+            }
+        }
+
+        private void UpdateToolButtons()
+        {
+            if (_toolbar == null) return;
+            _toolbar.ActiveTool = _tool;
+            _toolbar.Ink = _ink;
+            _toolbar.CanUndo = _editUndo.Count > 0;
+            _toolbar.CanRedo = _editRedo.Count > 0;
+            _toolbar.Invalidate();
+            UpdateOptionsBarState();
+        }
+
+        private static EditorOptionsKind KindForTool(EditorTool tool)
+        {
+            switch (tool)
+            {
+                case EditorTool.Rect:
+                case EditorTool.Ellipse:
+                case EditorTool.RoundRect:
+                case EditorTool.Line:
+                case EditorTool.Number:
+                    return EditorOptionsKind.Shape;
+                case EditorTool.Arrow:
+                case EditorTool.DoubleArrow:
+                    return EditorOptionsKind.Arrow;
+                case EditorTool.Pen: return EditorOptionsKind.Pen;
+                case EditorTool.Highlight: return EditorOptionsKind.Marker;
+                case EditorTool.Mosaic: return EditorOptionsKind.Mosaic;
+                case EditorTool.Eraser: return EditorOptionsKind.Eraser;
+                case EditorTool.Text: return EditorOptionsKind.Text;
+                default: return EditorOptionsKind.None;
+            }
+        }
+
+        private void ShowOptionsForTool()
+        {
+            if (_optionsBar == null) return;
+            EditorOptionsKind kind = KindForTool(_tool);
+            if (kind == EditorOptionsKind.None)
+            {
+                _optionsBar.Visible = false;
+                PositionToolbar();
+                return;
+            }
+
+            UpdateOptionsBarState();
+            _optionsBar.Kind = kind;
+            _optionsBar.Visible = true;
+            _optionsBar.BringToFront();
+            PositionToolbar();
+        }
+
+        private void UpdateOptionsBarState()
+        {
+            if (_optionsBar == null) return;
+            _optionsBar.ShapeTool = _shapeTool;
+            _optionsBar.ArrowTool = _arrowTool;
+            _optionsBar.Ink = _ink;
+            _optionsBar.StrokeWidth = _width;
+            _optionsBar.Dash = _dash;
+            _optionsBar.ShapeFill = _shapeFill;
+            _optionsBar.Bold = _textBold;
+            _optionsBar.Italic = _textItalic;
+            _optionsBar.TextFill = _textFill;
+            _optionsBar.FontFamilyName = _fontFamily;
+            _optionsBar.FontSize = _fontSize;
+        }
+
+        private void AdjustBrush(int step)
+        {
+            if (!_editing) return;
+            if (_tool == EditorTool.Text)
+            {
+                _fontSize = Math.Max(8f, Math.Min(96f, _fontSize + step * 2f));
+            }
+            else
+            {
+                _width = Math.Max(1, Math.Min(30, _width + step));
+            }
+            UpdateToolButtons();
+            UpdateOptionsBarState();
+            Invalidate();
+        }
+
+        private void PositionToolbar()
+        {
+            if (_toolbar == null) return;
+            int tw = _toolbar.Width;
+            int th = _toolbar.Height;
+            if (tw <= 0) tw = EditorToolbar.PreferredWidth;
+            if (th <= 0) th = EditorToolbar.BarHeight;
+            int oh = (_optionsBar != null && _optionsBar.Visible) ? _optionsBar.Height : 0;
+            int totalH = th + oh;
+
+            // Snipaste 实测：工具条右边缘与选区右边缘对齐，距选区底边 7px。
+            int x = _sel.Right - tw;
+            if (x + tw > ClientSize.Width - 8) x = ClientSize.Width - tw - 8;
+            if (x < 8) x = 8;
+
+            int y = _sel.Bottom + 7;
+            if (y + totalH > ClientSize.Height - 8) y = _sel.Top - totalH - 7;
+            if (y < 8) y = 8;
+
+            _toolbar.Location = new Point(x, y);
+            if (_optionsBar != null && _optionsBar.Visible)
+                _optionsBar.Location = new Point(x, y + th);
+        }
+
+        private void ShowOptionsMenu()
+        {
+            CloseOptionsMenu();
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+            menu.Font = new Font("Microsoft YaHei", 9f);
+            menu.Renderer = new ToolStripProfessionalRenderer(new MenuColors());
+
+            foreach (string hex in EditPalette)
+            {
+                Color c = ColorTranslator.FromHtml("#" + hex);
+                ToolStripMenuItem item = new ToolStripMenuItem(hex, MakeSwatch(c));
+                item.Tag = c;
+                item.Click += delegate(object s, EventArgs a)
+                {
+                    _ink = (Color)((ToolStripMenuItem)s).Tag;
+                    UpdateToolButtons();
+                };
+                menu.Items.Add(item);
+            }
+
+            menu.Items.Add(new ToolStripSeparator());
+
+            ToolStripMenuItem widthRoot = new ToolStripMenuItem("线宽 " + _width);
+            foreach (int w in new int[] { 2, 3, 4, 6, 8 })
+            {
+                ToolStripMenuItem wi = new ToolStripMenuItem(w + " px");
+                wi.Checked = w == _width;
+                wi.Tag = w;
+                wi.Click += delegate(object s, EventArgs a)
+                {
+                    _width = (int)((ToolStripMenuItem)s).Tag;
+                };
+                widthRoot.DropDownItems.Add(wi);
+            }
+            menu.Items.Add(widthRoot);
+
+            ToolStripMenuItem dashItem = new ToolStripMenuItem("虚线描边");
+            dashItem.CheckOnClick = true;
+            dashItem.Checked = _dash;
+            dashItem.CheckedChanged += delegate { _dash = dashItem.Checked; };
+            menu.Items.Add(dashItem);
+
+            ToolStripMenuItem fillItem = new ToolStripMenuItem("文字底色");
+            fillItem.CheckOnClick = true;
+            fillItem.Checked = _textFill;
+            fillItem.CheckedChanged += delegate { _textFill = fillItem.Checked; };
+            menu.Items.Add(fillItem);
+
+            _optionsMenu = menu;
+            Point screen = _toolbar.PointToScreen(new Point(
+                _toolbar.Width - 8, EditorToolbar.BarHeight));
+            menu.Show(screen);
+        }
+
+        private void CloseOptionsMenu()
+        {
+            if (_optionsMenu != null)
+            {
+                _optionsMenu.Dispose();
+                _optionsMenu = null;
+            }
+        }
+
+        private void ShowShapeMenu()
+        {
+            ShowToolChoice("形状", new EditorTool[]
+            {
+                EditorTool.Rect, EditorTool.Ellipse, EditorTool.RoundRect,
+                EditorTool.Line, EditorTool.Number
+            }, delegate(EditorTool tool)
+            {
+                _shapeTool = tool;
+                _tool = tool;
+            }, EditorToolbar.IconShape);
+        }
+
+        private void ShowArrowMenu()
+        {
+            ShowToolChoice("箭头", new EditorTool[]
+            {
+                EditorTool.Arrow, EditorTool.DoubleArrow
+            }, delegate(EditorTool tool)
+            {
+                _tool = tool;
+            }, EditorToolbar.IconArrow);
+        }
+
+        private void ShowTextMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+            menu.Font = new Font("Microsoft YaHei", 9f);
+
+            ToolStripMenuItem fill = new ToolStripMenuItem("文字底色");
+            fill.CheckOnClick = true;
+            fill.Checked = _textFill;
+            fill.CheckedChanged += delegate { _textFill = fill.Checked; };
+            menu.Items.Add(fill);
+
+            ShowToolbarMenu(menu, EditorToolbar.IconText);
+        }
+
+        private void ShowSaveMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+            menu.Font = new Font("Microsoft YaHei", 9f);
+            ToolStripMenuItem item = new ToolStripMenuItem("保存到文件…");
+            item.Click += delegate { SaveWork(); };
+            menu.Items.Add(item);
+            Point screen = _toolbar.PointToScreen(new Point(
+                _toolbar.Right - 30, EditorToolbar.BarHeight));
+            menu.Show(screen);
+        }
+
+        private void ShowToolChoice(string title, EditorTool[] tools, Action<EditorTool> apply, int iconIndex)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+            menu.Font = new Font("Microsoft YaHei", 9f);
+            ToolStripMenuItem header = new ToolStripMenuItem(title);
+            header.Enabled = false;
+            menu.Items.Add(header);
+
+            foreach (EditorTool tool in tools)
+            {
+                ToolStripMenuItem item = new ToolStripMenuItem(ToolName(tool));
+                item.Checked = _tool == tool || (_tool == _shapeTool && tool == _shapeTool);
+                item.Tag = tool;
+                item.Click += delegate(object s, EventArgs a)
+                {
+                    EditorTool picked = (EditorTool)((ToolStripMenuItem)s).Tag;
+                    apply(picked);
+                    UpdateToolButtons();
+                };
+                menu.Items.Add(item);
+            }
+
+            ShowToolbarMenu(menu, iconIndex);
+        }
+
+        /// <summary>把二级菜单贴在该图标下方；下方空间不够时翻到工具条上方，避免落进任务栏。</summary>
+        private void ShowToolbarMenu(ContextMenuStrip menu, int iconIndex)
+        {
+            Point anchor = _toolbar.MenuAnchorScreen(iconIndex);
+            Size size = menu.GetPreferredSize(Size.Empty);
+            Rectangle work = Screen.FromPoint(anchor).WorkingArea;
+            int top = _toolbar.PointToScreen(Point.Empty).Y;
+            if (anchor.Y + size.Height > work.Bottom - 4)
+            {
+                anchor.Y = top - size.Height - 2;
+            }
+            if (anchor.X + size.Width > work.Right - 4)
+            {
+                anchor.X = work.Right - size.Width - 4;
+            }
+            if (anchor.X < work.Left) anchor.X = work.Left;
+            menu.Show(anchor);
+        }
+
+        private static string ToolName(EditorTool tool)
+        {
+            switch (tool)
+            {
+                case EditorTool.Rect: return "矩形";
+                case EditorTool.Ellipse: return "椭圆";
+                case EditorTool.RoundRect: return "圆角矩形";
+                case EditorTool.Line: return "直线";
+                case EditorTool.Number: return "序号";
+                case EditorTool.Arrow: return "单向箭头";
+                case EditorTool.DoubleArrow: return "双向箭头";
+            }
+            return tool.ToString();
+        }
+
+        private void DrawEditScene(Graphics g)
+        {
+            using (SolidBrush dim = new SolidBrush(Color.FromArgb(115, 0, 0, 0)))
+                g.FillRectangle(dim, ClientRectangle);
+
+            g.DrawImageUnscaled(_work, _sel.Location);
+
+            using (Pen border = new Pen(Accent, 1f))
+                g.DrawRectangle(border, _sel.X, _sel.Y, _sel.Width - 1, _sel.Height - 1);
+
+            DrawSelectionHandles(g);
+            DrawSelectionSize(g);
+
+            if (_drawingEdit && (_tool == EditorTool.Rect || _tool == EditorTool.Ellipse ||
+                                 _tool == EditorTool.RoundRect || _tool == EditorTool.Arrow ||
+                                 _tool == EditorTool.DoubleArrow || _tool == EditorTool.Line))
+            {
+                DrawEditPreview(g);
+            }
+
+            if (_textInput != null)
+                DrawTextEditor(g);
+        }
+
+        private Font CreateTextFont()
+        {
+            FontStyle style = FontStyle.Regular;
+            if (_textBold) style |= FontStyle.Bold;
+            if (_textItalic) style |= FontStyle.Italic;
+            try
+            {
+                return new Font(_fontFamily, Math.Max(8f, _fontSize), style, GraphicsUnit.Point);
+            }
+            catch
+            {
+                return new Font("Microsoft YaHei", Math.Max(8f, _fontSize), style, GraphicsUnit.Point);
+            }
+        }
+
+        private void DrawTextEditor(Graphics g)
+        {
+            if (_work == null || _textInput == null) return;
+
+            string text = _textInput.Text ?? "";
+            using (Font font = CreateTextFont())
+            {
+                Point origin = new Point(_sel.Left + _textPos.X, _sel.Top + _textPos.Y);
+                SizeF measured = g.MeasureString(text, font);
+
+                if (_textFill && text.Length > 0)
+                {
+                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, _ink)))
+                        g.FillRectangle(bg, origin.X - 4, origin.Y - 2,
+                            measured.Width + 8, measured.Height + 4);
+                }
+
+                using (SolidBrush brush = new SolidBrush(
+                    _textFill
+                        ? (((_ink.R * 0.299 + _ink.G * 0.587 + _ink.B * 0.114) / 255.0) > 0.55
+                            ? Color.Black : Color.White)
+                        : _ink))
+                    g.DrawString(text, font, brush, origin.X, origin.Y);
+
+                if (_caretOn)
+                {
+                    int caret = Math.Max(0, Math.Min(_textInput.SelectionStart, text.Length));
+                    float caretX = origin.X;
+                    if (caret > 0)
+                        caretX += g.MeasureString(text.Substring(0, caret), font).Width;
+                    float caretHeight = font.GetHeight(g);
+                    using (Pen caretPen = new Pen(_ink, 1f))
+                        g.DrawLine(caretPen, caretX, origin.Y, caretX, origin.Y + caretHeight);
+                }
+            }
+        }
+
+        private void DrawSelectionHandles(Graphics g)
+        {
+            int[] xs = { _sel.Left, _sel.Left + _sel.Width / 2, _sel.Right - 1 };
+            int[] ys = { _sel.Top, _sel.Top + _sel.Height / 2, _sel.Bottom - 1 };
+            const int r = 3;
+
+            using (SolidBrush fill = new SolidBrush(Color.White))
+            using (Pen edge = new Pen(Accent, 1f))
+            {
+                for (int yi = 0; yi < 3; yi++)
+                {
+                    for (int xi = 0; xi < 3; xi++)
+                    {
+                        if (xi == 1 && yi == 1) continue;
+                        g.FillEllipse(fill, xs[xi] - r, ys[yi] - r, r * 2 + 1, r * 2 + 1);
+                        g.DrawEllipse(edge, xs[xi] - r, ys[yi] - r, r * 2 + 1, r * 2 + 1);
+                    }
+                }
+            }
+        }
+
+        private void DrawSelectionSize(Graphics g)
+        {
+            string text = _sel.Width + " × " + _sel.Height + " px";
+            Size size = TextRenderer.MeasureText(text, _badgeFont);
+            int w = size.Width + 14;
+            int h = size.Height + 6;
+            int x = _sel.Left + (_sel.Width - w) / 2;
+            int y = _sel.Top - h - 7;
+            if (y < 4) y = _sel.Top + 7;
+            if (x < 4) x = 4;
+            if (x + w > ClientSize.Width - 4) x = ClientSize.Width - w - 4;
+
+            Rectangle box = new Rectangle(x, y, w, h);
+            using (GraphicsPath path = RoundRectPath(box, 4f))
+            {
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, 40, 42, 46)))
+                    g.FillPath(bg, path);
+                TextRenderer.DrawText(g, text, _badgeFont, box, Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+        }
+
+        private void DrawEditPreview(Graphics g)
+        {
+            PointF a = new PointF(_sel.Left + _p1.X, _sel.Top + _p1.Y);
+            PointF b = new PointF(_sel.Left + _p2.X, _sel.Top + _p2.Y);
+            RectangleF rect = new RectangleF(
+                Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
+                Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+
+            if ((_tool == EditorTool.Rect || _tool == EditorTool.Ellipse ||
+                 _tool == EditorTool.RoundRect) && (rect.Width < 1f || rect.Height < 1f))
+                return;
+
+            using (Pen p = new Pen(_ink, _width))
+            {
+                if (_dash) p.DashStyle = DashStyle.Dash;
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, _ink)))
+                {
+                    if (_tool == EditorTool.Rect)
+                    {
+                        if (_shapeFill) g.FillRectangle(fill, rect);
+                        g.DrawRectangle(p, rect.X, rect.Y, rect.Width, rect.Height);
+                    }
+                    else if (_tool == EditorTool.Ellipse)
+                    {
+                        if (_shapeFill) g.FillEllipse(fill, rect);
+                        g.DrawEllipse(p, rect);
+                    }
+                    else if (_tool == EditorTool.RoundRect)
+                    {
+                        using (GraphicsPath path = RoundRectPath(rect, Math.Max(6f, _width * 3f)))
+                        {
+                            if (_shapeFill) g.FillPath(fill, path);
+                            g.DrawPath(p, path);
+                        }
+                    }
+                    else if (_tool == EditorTool.Arrow) DrawInlineArrow(g, p, a, b, false);
+                    else if (_tool == EditorTool.DoubleArrow) DrawInlineArrow(g, p, a, b, true);
+                    else if (_tool == EditorTool.Line) g.DrawLine(p, a, b);
+                }
+            }
+        }
+
+        private void EditMouseDown(MouseEventArgs e)
+        {
+            _cursor = e.Location;
+
+            if (e.Button == MouseButtons.Right)
+            {
+                Close();
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            if (_work == null) return;
+
+            if (_textInput != null)
+            {
+                CommitText();
+                if (_sel.Contains(e.Location)) return;
+            }
+
+            int hit = HitHandle(e.Location);
+            if (hit < 0) hit = HitEdge(e.Location);
+            if (hit >= 0)
+            {
+                BeginEditResize(hit, e.Location);
+                return;
+            }
+
+            if (!_sel.Contains(e.Location))
+            {
+                ResizeSelectionByClick(e.Location);
+                return;
+            }
+
+            Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+
+            if (_tool == EditorTool.Text)
+            {
+                ShowTextInput(e.Location);
+                return;
+            }
+
+            if (_tool == EditorTool.Number)
+            {
+                PushWorkUndo();
+                DrawNumber(rel);
+                _numberNext++;
+                Invalidate();
+                return;
+            }
+
+            PushWorkUndo();
+            _drawingEdit = true;
+            _p1 = rel;
+            _p2 = rel;
+            _last = rel;
+
+            if (_tool == EditorTool.Pen) DrawPen(_last, rel);
+            else if (_tool == EditorTool.Highlight) DrawHighlight(_last, rel);
+            else if (_tool == EditorTool.Mosaic) PixelateAt(rel);
+            else if (_tool == EditorTool.Eraser) DrawEraser(rel);
+
+            Invalidate();
+        }
+
+        private void EditMouseMove(MouseEventArgs e)
+        {
+            if (_work == null) return;
+            _cursor = e.Location;
+
+            if (_editResizing)
+            {
+                int dx = e.X - _editResizePoint.X;
+                int dy = e.Y - _editResizePoint.Y;
+                Rectangle r = ResizeRect(_editResizeSourceSel, _editResizeHandle, dx, dy);
+                r = ClampSelection(r);
+                ApplySelectionBitmap(r, _editResizeSourceSel, _editResizeSourceWork);
+                return;
+            }
+
+            if (!_drawingEdit)
+            {
+                UpdateEditCursor(e.Location);
+                return;
+            }
+
+            Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+            _p2 = rel;
+
+            if (_tool == EditorTool.Pen)
+            {
+                DrawPen(_last, rel);
+                _last = rel;
+            }
+            else if (_tool == EditorTool.Highlight)
+            {
+                DrawHighlight(_last, rel);
+                _last = rel;
+            }
+            else if (_tool == EditorTool.Mosaic)
+            {
+                PixelateAt(rel);
+            }
+            else if (_tool == EditorTool.Eraser)
+            {
+                DrawEraserLine(_last, rel);
+                _last = rel;
+            }
+
+            Invalidate();
+        }
+
+        private void EditMouseUp(MouseEventArgs e)
+        {
+            if (_work == null) return;
+            if (e.Button != MouseButtons.Left) return;
+
+            if (_editResizing)
+            {
+                FinishEditResize(e.Location);
+                return;
+            }
+
+            if (!_drawingEdit) return;
+
+            _drawingEdit = false;
+            Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+            _p2 = rel;
+
+            if (_tool == EditorTool.Eraser)
+            {
+                Invalidate();
+                return;
+            }
+
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen pen = new Pen(_ink, _width))
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, _ink)))
+                {
+                    if (_dash) pen.DashStyle = DashStyle.Dash;
+
+                    Rectangle rect = new Rectangle(
+                        Math.Min(_p1.X, _p2.X), Math.Min(_p1.Y, _p2.Y),
+                        Math.Abs(_p1.X - _p2.X), Math.Abs(_p1.Y - _p2.Y));
+
+                    if (_tool == EditorTool.Rect && rect.Width > 1 && rect.Height > 1)
+                    {
+                        if (_shapeFill) g.FillRectangle(fill, rect);
+                        g.DrawRectangle(pen, rect);
+                    }
+                    else if (_tool == EditorTool.Ellipse && rect.Width > 1 && rect.Height > 1)
+                    {
+                        if (_shapeFill) g.FillEllipse(fill, rect);
+                        g.DrawEllipse(pen, rect);
+                    }
+                    else if (_tool == EditorTool.RoundRect && rect.Width > 1 && rect.Height > 1)
+                    {
+                        using (GraphicsPath path = RoundRectPath(rect, Math.Max(6f, _width * 3f)))
+                        {
+                            if (_shapeFill) g.FillPath(fill, path);
+                            g.DrawPath(pen, path);
+                        }
+                    }
+                    else if (_tool == EditorTool.Arrow)
+                        DrawInlineArrow(g, pen, _p1, _p2, false);
+                    else if (_tool == EditorTool.DoubleArrow)
+                        DrawInlineArrow(g, pen, _p1, _p2, true);
+                    else if (_tool == EditorTool.Line)
+                        g.DrawLine(pen, _p1, _p2);
+                }
+            }
+
+            Invalidate();
+        }
+
+        private int HitEdge(Point p)
+        {
+            const int tol = 5;
+            if (Math.Abs(p.X - _sel.Left) <= tol && p.Y >= _sel.Top - tol && p.Y <= _sel.Bottom + tol) return 7;
+            if (Math.Abs(p.X - _sel.Right) <= tol && p.Y >= _sel.Top - tol && p.Y <= _sel.Bottom + tol) return 3;
+            if (Math.Abs(p.Y - _sel.Top) <= tol && p.X >= _sel.Left - tol && p.X <= _sel.Right + tol) return 1;
+            if (Math.Abs(p.Y - _sel.Bottom) <= tol && p.X >= _sel.Left - tol && p.X <= _sel.Right + tol) return 5;
+            return -1;
+        }
+
+        private static Cursor CursorForHandle(int handle)
+        {
+            switch (handle)
+            {
+                case 0: case 4: return Cursors.SizeNWSE;
+                case 2: case 6: return Cursors.SizeNESW;
+                case 1: case 5: return Cursors.SizeNS;
+                case 3: case 7: return Cursors.SizeWE;
+            }
+            return Cursors.Default;
+        }
+
+        private void UpdateEditCursor(Point p)
+        {
+            if (_textInput != null)
+            {
+                Cursor = Cursors.IBeam;
+                return;
+            }
+
+            int hit = HitHandle(p);
+            if (hit < 0) hit = HitEdge(p);
+            if (hit >= 0)
+            {
+                Cursor = CursorForHandle(hit);
+                return;
+            }
+
+            Cursor = _sel.Contains(p) && _tool != EditorTool.Text ? Cursors.Cross : Cursors.Default;
+        }
+
+        private void BeginEditResize(int handle, Point point)
+        {
+            if (_work == null) return;
+            if (_editResizing)
+            {
+                if (_editResizeSourceWork != null) _editResizeSourceWork.Dispose();
+            }
+
+            _editResizing = true;
+            _editResizeHandle = handle;
+            _editResizeSourceSel = _sel;
+            _editResizeSourceWork = (Bitmap)_work.Clone();
+            _editResizePoint = point;
+            _drawingEdit = false;
+            Capture = true;
+            Cursor = CursorForHandle(handle);
+        }
+
+        private void FinishEditResize(Point p)
+        {
+            if (_editResizeSourceWork != null)
+            {
+                _editResizeSourceWork.Dispose();
+                _editResizeSourceWork = null;
+            }
+            _editResizing = false;
+            _editResizeHandle = -1;
+            Capture = false;
+            PositionToolbar();
+            UpdateEditCursor(p);
+            Invalidate();
+        }
+
+        private Rectangle ClampSelection(Rectangle r)
+        {
+            int min = 8;
+            int w = _screen != null ? _screen.Width : ClientSize.Width;
+            int h = _screen != null ? _screen.Height : ClientSize.Height;
+
+            int left = Math.Max(0, Math.Min(r.Left, w - min));
+            int top = Math.Max(0, Math.Min(r.Top, h - min));
+            int right = Math.Max(left + min, Math.Min(r.Right, w));
+            int bottom = Math.Max(top + min, Math.Min(r.Bottom, h));
+
+            return new Rectangle(left, top, right - left, bottom - top);
+        }
+
+        private void ResizeSelectionByClick(Point p)
+        {
+            bool leftOut = p.X < _sel.Left;
+            bool rightOut = p.X > _sel.Right;
+            bool topOut = p.Y < _sel.Top;
+            bool bottomOut = p.Y > _sel.Bottom;
+
+            int dl = Math.Abs(p.X - _sel.Left);
+            int dr = Math.Abs(p.X - _sel.Right);
+            int dt = Math.Abs(p.Y - _sel.Top);
+            int db = Math.Abs(p.Y - _sel.Bottom);
+
+            int edge;
+            if (leftOut && !topOut && !bottomOut) edge = 7;
+            else if (rightOut && !topOut && !bottomOut) edge = 3;
+            else if (topOut && !leftOut && !rightOut) edge = 1;
+            else if (bottomOut && !leftOut && !rightOut) edge = 5;
+            else if (leftOut && topOut) edge = dl <= dt ? 7 : 1;
+            else if (rightOut && topOut) edge = dr <= dt ? 3 : 1;
+            else if (leftOut && bottomOut) edge = dl <= db ? 7 : 5;
+            else if (rightOut && bottomOut) edge = dr <= db ? 3 : 5;
+            else return;
+
+            Rectangle r = _sel;
+            switch (edge)
+            {
+                case 7: r.X = p.X; r.Width = _sel.Right - r.X; break;
+                case 3: r.Width = p.X - _sel.Left; break;
+                case 1: r.Y = p.Y; r.Height = _sel.Bottom - r.Y; break;
+                case 5: r.Height = p.Y - _sel.Top; break;
+            }
+
+            r = ClampSelection(r);
+            if (r == _sel) return;
+
+            Bitmap source = (Bitmap)_work.Clone();
+            ApplySelectionBitmap(r, _sel, source);
+            source.Dispose();
+            UpdateEditCursor(p);
+        }
+
+        private void ApplySelectionBitmap(Rectangle newSel, Rectangle sourceSel, Bitmap sourceWork)
+        {
+            if (_screen == null || sourceWork == null) return;
+            if (newSel.Width < 8 || newSel.Height < 8) return;
+            if (newSel.Width > _screen.Width || newSel.Height > _screen.Height) return;
+
+            Bitmap next = _screen.Clone(newSel, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(next))
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImageUnscaled(sourceWork, sourceSel.X - newSel.X, sourceSel.Y - newSel.Y);
+            }
+
+            Bitmap oldWork = _work;
+            Bitmap oldBase = _base;
+            _work = next;
+            _base = _screen.Clone(newSel, PixelFormat.Format32bppArgb);
+            _sel = newSel;
+            SelectedScreenRect = new Rectangle(
+                newSel.X + _screenBounds.X, newSel.Y + _screenBounds.Y,
+                newSel.Width, newSel.Height);
+            if (oldWork != null) oldWork.Dispose();
+            if (oldBase != null) oldBase.Dispose();
+
+            if (_editUndo.Count > 0 || _editRedo.Count > 0)
+                ClearEditHistory();
+
+            PositionToolbar();
+            Invalidate();
+        }
+
+        private void ClearEditHistory()
+        {
+            foreach (Bitmap b in _editUndo) b.Dispose();
+            foreach (Bitmap b in _editRedo) b.Dispose();
+            _editUndo.Clear();
+            _editRedo.Clear();
+            UpdateToolButtons();
+        }
+
+        private Point ClampWork(Point p)
+        {
+            if (_work == null) return p;
+            return new Point(
+                Math.Max(0, Math.Min(_work.Width - 1, p.X)),
+                Math.Max(0, Math.Min(_work.Height - 1, p.Y)));
+        }
+
+        private void DrawPen(Point a, Point b)
+        {
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen p = new Pen(_ink, _width))
+                {
+                    p.LineJoin = LineJoin.Round;
+                    g.DrawLine(p, a, b);
+                }
+            }
+        }
+
+        private void DrawHighlight(Point a, Point b)
+        {
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Color c = Color.FromArgb(80, _ink.R, _ink.G, _ink.B);
+                using (Pen p = new Pen(c, Math.Max(6, _width * 4)))
+                {
+                    p.LineJoin = LineJoin.Round;
+                    g.DrawLine(p, a, b);
+                }
+            }
+        }
+
+        private void DrawEraser(Point p)
+        {
+            DrawEraserLine(p, p);
+        }
+
+        private void DrawEraserLine(Point a, Point b)
+        {
+            if (_work == null || _base == null) return;
+
+            int radius = Math.Max(7, _width * 3);
+            int dx = b.X - a.X;
+            int dy = b.Y - a.Y;
+            int steps = Math.Max(1, (int)(Math.Sqrt(dx * dx + dy * dy) / Math.Max(2, radius / 2)));
+
+            using (GraphicsPath clip = new GraphicsPath())
+            {
+                for (int i = 0; i <= steps; i++)
+                {
+                    int x = a.X + dx * i / steps;
+                    int y = a.Y + dy * i / steps;
+                    clip.AddEllipse(x - radius, y - radius, radius * 2, radius * 2);
+                }
+
+                using (Graphics g = Graphics.FromImage(_work))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.SetClip(clip, CombineMode.Replace);
+                    g.DrawImageUnscaled(_base, 0, 0);
+                    g.ResetClip();
+                }
+            }
+        }
+
+        private void PixelateAt(Point p)
+        {
+            int brush = Math.Max(16, _width * 8);
+            Rectangle area = new Rectangle(p.X - brush / 2, p.Y - brush / 2, brush, brush);
+            area.Intersect(new Rectangle(0, 0, _work.Width, _work.Height));
+            if (area.Width < 6 || area.Height < 6) return;
+
+            int block = 8;
+            int smallW = Math.Max(1, area.Width / block);
+            int smallH = Math.Max(1, area.Height / block);
+
+            using (Bitmap small = new Bitmap(smallW, smallH))
+            {
+                using (Graphics gs = Graphics.FromImage(small))
+                {
+                    gs.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    gs.DrawImage(_work, new Rectangle(0, 0, smallW, smallH), area, GraphicsUnit.Pixel);
+                }
+                using (Graphics g = Graphics.FromImage(_work))
+                {
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(small, area);
+                }
+            }
+        }
+
+        private void DrawNumber(Point p)
+        {
+            int r = Math.Max(10, _width * 4);
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (SolidBrush bg = new SolidBrush(_ink))
+                    g.FillEllipse(bg, p.X - r, p.Y - r, r * 2, r * 2);
+                using (Font f = new Font("Microsoft YaHei", r * 0.9f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (SolidBrush fg = new SolidBrush(Color.White))
+                {
+                    string s = _numberNext.ToString();
+                    SizeF sz = g.MeasureString(s, f);
+                    g.DrawString(s, f, fg, p.X - sz.Width / 2, p.Y - sz.Height / 2);
+                }
+            }
+        }
+
+        private void ShowTextInput(Point client)
+        {
+            if (_textInput != null) CommitText();
+            _textPos = new Point(client.X - _sel.Left, client.Y - _sel.Top);
+
+            // 真正显示的文字由 DrawTextEditor 直接画在画面上，这个 1×1 的 TextBox
+            // 只负责接键盘和输入法，不再出现 Snipaste 里那种输入框和阴影。
+            TextBox tb = new TextBox();
+            tb.Font = new Font("Microsoft YaHei", 12f);
+            tb.BorderStyle = BorderStyle.None;
+            tb.AutoSize = false;
+            tb.TabStop = false;
+            tb.ImeMode = ImeMode.On;
+            tb.Size = new Size(1, 1);
+            tb.Location = client;
+            try
+            {
+                Point pixel = ClampWork(_textPos);
+                Color behind = _work.GetPixel(pixel.X, pixel.Y);
+                tb.BackColor = behind;
+                tb.ForeColor = behind;
+            }
+            catch
+            {
+                tb.BackColor = Color.White;
+            }
+
+            tb.TextChanged += delegate
+            {
+                _caretOn = true;
+                Invalidate();
+            };
+            tb.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    e.SuppressKeyPress = true;
+                    RemoveTextInput(false);
+                }
+                else if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    CommitText();
+                }
+            };
+            tb.LostFocus += delegate { CommitText(); };
+
+            _textInput = tb;
+            Controls.Add(tb);
+            tb.BringToFront();
+            tb.Focus();
+            StartCaretTimer();
+            Invalidate();
+        }
+
+        private void StartCaretTimer()
+        {
+            if (_caretTimer == null)
+            {
+                _caretTimer = new Timer();
+                _caretTimer.Interval = 520;
+                _caretTimer.Tick += delegate
+                {
+                    _caretOn = !_caretOn;
+                    Invalidate();
+                };
+            }
+            _caretOn = true;
+            _caretTimer.Start();
+        }
+
+        private void StopCaretTimer()
+        {
+            if (_caretTimer != null) _caretTimer.Stop();
+            _caretOn = true;
+        }
+
+        private void CommitText()
+        {
+            if (_textInput == null) return;
+            string text = _textInput.Text;
+            TextBox tb = _textInput;
+            _textInput = null;
+            StopCaretTimer();
+            Controls.Remove(tb);
+            tb.Dispose();
+
+            if (string.IsNullOrEmpty(text) || _work == null) return;
+
+            PushWorkUndo();
+            using (Font font = CreateTextFont())
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+
+                if (_textFill)
+                {
+                    SizeF sz = g.MeasureString(text, font);
+                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, _ink)))
+                        g.FillRectangle(bg, _textPos.X - 4, _textPos.Y - 2, sz.Width + 8, sz.Height + 4);
+
+                    double lum = (_ink.R * 0.299 + _ink.G * 0.587 + _ink.B * 0.114) / 255.0;
+                    using (SolidBrush fg = new SolidBrush(lum > 0.55 ? Color.Black : Color.White))
+                        g.DrawString(text, font, fg, _textPos.X, _textPos.Y);
+                }
+                else
+                {
+                    // 不加投影，保持和 Snipaste 一样干净的文字。
+                    using (SolidBrush brush = new SolidBrush(_ink))
+                        g.DrawString(text, font, brush, _textPos.X, _textPos.Y);
+                }
+            }
+            Invalidate();
+        }
+
+        private void RemoveTextInput(bool commit)
+        {
+            if (_textInput == null) return;
+            if (commit) { CommitText(); return; }
+            TextBox tb = _textInput;
+            _textInput = null;
+            StopCaretTimer();
+            Controls.Remove(tb);
+            tb.Dispose();
+            Invalidate();
+        }
+
+        private void PushWorkUndo()
+        {
+            if (_work == null) return;
+            _editUndo.Add((Bitmap)_work.Clone());
+            if (_editUndo.Count > 12)
+            {
+                _editUndo[0].Dispose();
+                _editUndo.RemoveAt(0);
+            }
+            foreach (Bitmap b in _editRedo) b.Dispose();
+            _editRedo.Clear();
+        }
+
+        private void UndoWork()
+        {
+            if (_editUndo.Count == 0 || _work == null) return;
+            Bitmap last = _editUndo[_editUndo.Count - 1];
+            _editUndo.RemoveAt(_editUndo.Count - 1);
+
+            _editRedo.Add((Bitmap)_work.Clone());
+            Bitmap old = _work;
+            _work = last;
+            old.Dispose();
+
+            UpdateToolButtons();
+            Invalidate();
+        }
+
+        private void RedoWork()
+        {
+            if (_editRedo.Count == 0 || _work == null) return;
+            Bitmap next = _editRedo[_editRedo.Count - 1];
+            _editRedo.RemoveAt(_editRedo.Count - 1);
+
+            _editUndo.Add((Bitmap)_work.Clone());
+            Bitmap old = _work;
+            _work = next;
+            old.Dispose();
+
+            UpdateToolButtons();
+            Invalidate();
+        }
+
+        private void CopyWork()
+        {
+            if (_work == null) return;
+            try
+            {
+                Clipboard.SetImage(new Bitmap(_work));
+                ResultMessage = "截图已复制到剪贴板。";
+                Confirmed = true;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("复制失败：" + ex.Message, "SnapPin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void CopyFileWork()
+        {
+            if (_work == null) return;
+            try
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "SnapPin");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
+                _work.Save(file, ImageFormat.Png);
+
+                DataObject data = new DataObject();
+                data.SetData(DataFormats.FileDrop, new string[] { file });
+                data.SetData(DataFormats.Bitmap, true, new Bitmap(_work));
+                Clipboard.SetDataObject(data, true);
+
+                ResultMessage = "已复制为文件，可直接粘贴到资源管理器。";
+                Confirmed = true;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("复制文件失败：" + ex.Message, "SnapPin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void SaveWork()
+        {
+            if (_work == null) return;
+            try
+            {
+                AppSettings cfg = AppSettings.Current;
+                string dir = cfg.EnsureSaveDir();
+                string file = Path.Combine(dir, "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
+                _work.Save(file, ImageFormat.Png);
+                ResultMessage = "已保存到 " + file;
+                Confirmed = true;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("保存失败：" + ex.Message, "SnapPin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void PinWork()
+        {
+            if (_work == null) return;
+            PinForm pin = new PinForm((Bitmap)_work.Clone(), SelectedScreenRect);
+            pin.Show();
+            ResultMessage = "已贴到屏幕上。";
+            Confirmed = true;
+            Close();
+        }
+
+        private static Image MakeSwatch(Color c)
+        {
+            Bitmap bmp = new Bitmap(16, 16);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.FillRectangle(new SolidBrush(c), 0, 0, 16, 16);
+                g.DrawRectangle(Pens.DimGray, 0, 0, 15, 15);
+            }
+            return bmp;
+        }
+
+        private static GraphicsPath RoundRectPath(RectangleF r, float radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            if (r.Width < 1f || r.Height < 1f)
+            {
+                path.AddRectangle(new RectangleF(
+                    Math.Min(r.X, r.Right), Math.Min(r.Y, r.Bottom),
+                    Math.Max(0f, Math.Abs(r.Width)), Math.Max(0f, Math.Abs(r.Height))));
+                return path;
+            }
+            float d = Math.Min(Math.Max(1f, radius * 2f), Math.Min(r.Width, r.Height));
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static void DrawInlineArrow(Graphics g, Pen p, PointF a, PointF b, bool both)
+        {
+            double angle = Math.Atan2(b.Y - a.Y, b.X - a.X);
+            float len = 10f + p.Width * 3f;
+            float spread = 0.42f;
+
+            g.DrawLine(p, a, b);
+            DrawInlineHead(g, p, b, angle, len, spread);
+            if (both) DrawInlineHead(g, p, a, angle + Math.PI, len, spread);
+        }
+
+        private static void DrawInlineHead(Graphics g, Pen p, PointF tip, double angle, float len, float spread)
+        {
+            PointF s1 = new PointF(
+                (float)(tip.X - len * Math.Cos(angle - spread)),
+                (float)(tip.Y - len * Math.Sin(angle - spread)));
+            PointF s2 = new PointF(
+                (float)(tip.X - len * Math.Cos(angle + spread)),
+                (float)(tip.Y - len * Math.Sin(angle + spread)));
+
+            using (SolidBrush br = new SolidBrush(p.Color))
+                g.FillPolygon(br, new PointF[] { tip, s1, s2 });
+        }
+
         private void Confirm()
         {
+            if (_mode == CaptureMode.Rect)
+            {
+                EnterEditMode();
+                return;
+            }
+
             Rectangle r = _sel;
             r.Intersect(new Rectangle(0, 0, _screen.Width, _screen.Height));
             if (r.Width < 2 || r.Height < 2) return;
@@ -589,6 +2182,26 @@ namespace SnapPin
                 if (_badgeFont != null) _badgeFont.Dispose();
                 if (_tipFont != null) _tipFont.Dispose();
                 if (_screen != null) _screen.Dispose();
+                if (_work != null) _work.Dispose();
+                if (_base != null) _base.Dispose();
+                foreach (Bitmap b in _editUndo) b.Dispose();
+                _editUndo.Clear();
+                foreach (Bitmap b in _editRedo) b.Dispose();
+                _editRedo.Clear();
+                if (_optionsMenu != null) _optionsMenu.Dispose();
+                if (_toolbar != null) _toolbar.Dispose();
+                if (_optionsBar != null) _optionsBar.Dispose();
+                if (_caretTimer != null)
+                {
+                    _caretTimer.Stop();
+                    _caretTimer.Dispose();
+                }
+                if (_textInput != null)
+                {
+                    Controls.Remove(_textInput);
+                    _textInput.Dispose();
+                    _textInput = null;
+                }
             }
             base.Dispose(disposing);
         }
