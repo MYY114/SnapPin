@@ -14,6 +14,8 @@ namespace SnapPin
         private readonly TextBox _pinBox = new TextBox();
         private readonly TextBox _scrollBox = new TextBox();
         private readonly TextBox _colorBox = new TextBox();
+        private readonly TextBox _rulerBox = new TextBox();
+        private readonly TextBox _magnifierBox = new TextBox();
         private readonly TextBox _dirBox = new TextBox();
         private readonly CheckBox _autoStart = new CheckBox();
         private readonly NumericUpDown _opacity = new NumericUpDown();
@@ -25,7 +27,7 @@ namespace SnapPin
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(452, 336);
+            ClientSize = new Size(452, 372);
             Font = new Font("Microsoft YaHei", 9f);
             BackColor = Color.FromArgb(250, 250, 252);
 
@@ -34,28 +36,34 @@ namespace SnapPin
             AddLabel("区域截图热键", 18, 20);
             SetupHotkeyBox(_captureBox, 168, 16, cfg.CaptureHotkey);
 
-            AddLabel("贴图热键（剪贴板图片）", 18, 58);
-            SetupHotkeyBox(_pinBox, 168, 54, cfg.PinHotkey);
+            AddLabel("贴图热键（剪贴板图片）", 18, 54);
+            SetupHotkeyBox(_pinBox, 168, 50, cfg.PinHotkey);
 
-            AddLabel("长截图热键", 18, 96);
-            SetupHotkeyBox(_scrollBox, 168, 92, cfg.ScrollHotkey);
+            AddLabel("长截图热键", 18, 88);
+            SetupHotkeyBox(_scrollBox, 168, 84, cfg.ScrollHotkey);
 
-            AddLabel("取色热键", 18, 134);
-            SetupHotkeyBox(_colorBox, 168, 130, cfg.ColorHotkey);
+            AddLabel("取色热键", 18, 122);
+            SetupHotkeyBox(_colorBox, 168, 118, cfg.ColorHotkey);
+
+            AddLabel("屏幕标尺热键", 18, 156);
+            SetupHotkeyBox(_rulerBox, 168, 152, cfg.RulerHotkey);
+
+            AddLabel("放大镜热键", 18, 190);
+            SetupHotkeyBox(_magnifierBox, 168, 186, cfg.MagnifierHotkey);
 
             Label tip = new Label();
-            tip.SetBounds(18, 168, 418, 20);
+            tip.SetBounds(18, 224, 418, 20);
             tip.Text = "点进输入框后直接按组合键即可录制，例如 F1、Ctrl+Alt+A、Shift+Win+S";
             tip.ForeColor = Color.FromArgb(120, 120, 126);
             Controls.Add(tip);
 
-            AddLabel("图片保存目录", 18, 200);
-            _dirBox.SetBounds(120, 196, 240, 25);
+            AddLabel("图片保存目录", 18, 256);
+            _dirBox.SetBounds(120, 252, 240, 25);
             _dirBox.Text = cfg.SaveDir;
             Controls.Add(_dirBox);
 
             Button browse = new Button();
-            browse.SetBounds(366, 195, 70, 27);
+            browse.SetBounds(366, 251, 70, 27);
             browse.Text = "浏览…";
             browse.Click += delegate
             {
@@ -67,20 +75,20 @@ namespace SnapPin
             };
             Controls.Add(browse);
 
-            _autoStart.SetBounds(18, 232, 200, 24);
+            _autoStart.SetBounds(18, 288, 200, 24);
             _autoStart.Text = "开机自动启动";
             _autoStart.Checked = cfg.AutoStart;
             Controls.Add(_autoStart);
 
-            AddLabel("贴图初始透明度 %", 240, 234);
-            _opacity.SetBounds(360, 232, 76, 25);
+            AddLabel("贴图初始透明度 %", 240, 290);
+            _opacity.SetBounds(360, 288, 76, 25);
             _opacity.Minimum = 20;
             _opacity.Maximum = 100;
             _opacity.Value = Math.Max(20, Math.Min(100, cfg.PinOpacity));
             Controls.Add(_opacity);
 
             Button ok = new Button();
-            ok.SetBounds(272, 288, 88, 32);
+            ok.SetBounds(272, 324, 88, 32);
             ok.Text = "保存";
             ok.FlatStyle = FlatStyle.Flat;
             ok.FlatAppearance.BorderSize = 0;
@@ -90,7 +98,7 @@ namespace SnapPin
             Controls.Add(ok);
 
             Button cancel = new Button();
-            cancel.SetBounds(366, 288, 70, 32);
+            cancel.SetBounds(366, 324, 70, 32);
             cancel.Text = "取消";
             cancel.FlatStyle = FlatStyle.Flat;
             cancel.FlatAppearance.BorderColor = Color.FromArgb(180, 180, 186);
@@ -164,8 +172,9 @@ namespace SnapPin
 
         private void SaveAndClose()
         {
-            string[] texts = { _captureBox.Text.Trim(), _pinBox.Text.Trim(), _scrollBox.Text.Trim(), _colorBox.Text.Trim() };
-            string[] names = { "区域截图", "贴图", "长截图", "取色" };
+            string[] texts = { _captureBox.Text.Trim(), _pinBox.Text.Trim(), _scrollBox.Text.Trim(),
+                _colorBox.Text.Trim(), _rulerBox.Text.Trim(), _magnifierBox.Text.Trim() };
+            string[] names = { "区域截图", "贴图", "长截图", "取色", "屏幕标尺", "放大镜" };
 
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < texts.Length; i++)
@@ -190,6 +199,8 @@ namespace SnapPin
             cfg.PinHotkey = texts[1];
             cfg.ScrollHotkey = texts[2];
             cfg.ColorHotkey = texts[3];
+            cfg.RulerHotkey = texts[4];
+            cfg.MagnifierHotkey = texts[5];
             cfg.SaveDir = _dirBox.Text.Trim();
             cfg.AutoStart = _autoStart.Checked;
             cfg.PinOpacity = (int)_opacity.Value;

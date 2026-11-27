@@ -12,11 +12,14 @@ namespace SnapPin
         private const int IdPin = 2;
         private const int IdScroll = 3;
         private const int IdColor = 4;
+        private const int IdRuler = 5;
+        private const int IdMagnifier = 6;
 
         private readonly NotifyIcon _tray = new NotifyIcon();
         private readonly List<ToolStripMenuItem> _hotkeyItems = new List<ToolStripMenuItem>();
         private bool _busy;
         private bool _registered;
+        private MagnifierForm _magnifier;
 
         public MainForm()
         {
@@ -71,10 +74,20 @@ namespace SnapPin
             menu.Items.Add(pin);
             _hotkeyItems.Add(pin);
 
-            ToolStripMenuItem color = new ToolStripMenuItem("取色并复制色值");
-            color.Click += delegate { DoColorPick(); };
+            ToolStripMenuItem color = new ToolStripMenuItem("取色器");
+            color.Click += delegate { DoColorPicker(); };
             menu.Items.Add(color);
             _hotkeyItems.Add(color);
+
+            ToolStripMenuItem ruler = new ToolStripMenuItem("屏幕标尺");
+            ruler.Click += delegate { DoRuler(); };
+            menu.Items.Add(ruler);
+            _hotkeyItems.Add(ruler);
+
+            ToolStripMenuItem magnifier = new ToolStripMenuItem("放大镜");
+            magnifier.Click += delegate { DoMagnifier(); };
+            menu.Items.Add(magnifier);
+            _hotkeyItems.Add(magnifier);
 
             menu.Items.Add(new ToolStripSeparator());
 
@@ -98,12 +111,14 @@ namespace SnapPin
         private void RefreshMenuText()
         {
             AppSettings cfg = AppSettings.Current;
-            if (_hotkeyItems.Count == 4)
+            if (_hotkeyItems.Count == 6)
             {
                 _hotkeyItems[0].Text = "区域截图    " + cfg.CaptureHotkey;
                 _hotkeyItems[1].Text = "滚动长截图    " + cfg.ScrollHotkey;
                 _hotkeyItems[2].Text = "贴图（剪贴板图片）    " + cfg.PinHotkey;
-                _hotkeyItems[3].Text = "取色并复制色值    " + cfg.ColorHotkey;
+                _hotkeyItems[3].Text = "取色器    " + cfg.ColorHotkey;
+                _hotkeyItems[4].Text = "屏幕标尺    " + cfg.RulerHotkey;
+                _hotkeyItems[5].Text = "放大镜    " + cfg.MagnifierHotkey;
             }
         }
 
@@ -115,6 +130,8 @@ namespace SnapPin
                 NativeMethods.UnregisterHotKey(Handle, IdPin);
                 NativeMethods.UnregisterHotKey(Handle, IdScroll);
                 NativeMethods.UnregisterHotKey(Handle, IdColor);
+                NativeMethods.UnregisterHotKey(Handle, IdRuler);
+                NativeMethods.UnregisterHotKey(Handle, IdMagnifier);
                 _registered = false;
             }
 
@@ -125,11 +142,15 @@ namespace SnapPin
             HotkeyDef pin = HotkeyDef.Parse(cfg.PinHotkey);
             HotkeyDef scroll = HotkeyDef.Parse(cfg.ScrollHotkey);
             HotkeyDef color = HotkeyDef.Parse(cfg.ColorHotkey);
+            HotkeyDef ruler = HotkeyDef.Parse(cfg.RulerHotkey);
+            HotkeyDef magnifier = HotkeyDef.Parse(cfg.MagnifierHotkey);
 
             if (!cap.Register(Handle, IdCapture)) failed.Add("区域截图 " + cfg.CaptureHotkey);
             if (!pin.Register(Handle, IdPin)) failed.Add("贴图 " + cfg.PinHotkey);
             if (!scroll.Register(Handle, IdScroll)) failed.Add("长截图 " + cfg.ScrollHotkey);
             if (!color.Register(Handle, IdColor)) failed.Add("取色 " + cfg.ColorHotkey);
+            if (!ruler.Register(Handle, IdRuler)) failed.Add("屏幕标尺 " + cfg.RulerHotkey);
+            if (!magnifier.Register(Handle, IdMagnifier)) failed.Add("放大镜 " + cfg.MagnifierHotkey);
 
             _registered = true;
             RefreshMenuText();
@@ -148,7 +169,9 @@ namespace SnapPin
                 case IdCapture: DoCapture(CaptureMode.Rect); break;
                 case IdPin: DoPinClipboard(); break;
                 case IdScroll: DoCapture(CaptureMode.Scroll); break;
-                case IdColor: DoColorPick(); break;
+                case IdColor: DoColorPicker(); break;
+                case IdRuler: DoRuler(); break;
+                case IdMagnifier: DoMagnifier(); break;
             }
         }
 
@@ -246,18 +269,57 @@ namespace SnapPin
             }
         }
 
-        private void DoColorPick()
+        private void DoColorPicker()
         {
             try
             {
-                Color c = ScreenCapture.GetScreenPixel(Cursor.Position);
-                string hex = ScreenCapture.ToHex(c);
-                Clipboard.SetText(hex);
-                Toast("已复制色值 " + hex + "（R" + c.R + " G" + c.G + " B" + c.B + "）");
+                Rectangle bounds;
+                Bitmap screen = ScreenCapture.CaptureVirtualScreen(out bounds);
+                using (ColorPickerForm picker = new ColorPickerForm(screen, bounds))
+                {
+                    picker.ShowDialog();
+                }
             }
             catch (Exception ex)
             {
-                Toast("取色失败：" + ex.Message);
+                Toast("取色器打开失败：" + ex.Message);
+            }
+        }
+
+        private void DoRuler()
+        {
+            try
+            {
+                Rectangle bounds;
+                Bitmap screen = ScreenCapture.CaptureVirtualScreen(out bounds);
+                using (RulerForm ruler = new RulerForm(screen, bounds))
+                {
+                    ruler.ShowDialog();
+                }
+            }
+            catch (Exception ex)
+            {
+                Toast("标尺打开失败：" + ex.Message);
+            }
+        }
+
+        private void DoMagnifier()
+        {
+            try
+            {
+                if (_magnifier != null && !_magnifier.IsDisposed)
+                {
+                    _magnifier.Activate();
+                    return;
+                }
+
+                _magnifier = new MagnifierForm();
+                _magnifier.FormClosed += delegate { _magnifier = null; };
+                _magnifier.Show();
+            }
+            catch (Exception ex)
+            {
+                Toast("放大镜打开失败：" + ex.Message);
             }
         }
 
@@ -293,6 +355,8 @@ namespace SnapPin
                 NativeMethods.UnregisterHotKey(Handle, IdPin);
                 NativeMethods.UnregisterHotKey(Handle, IdScroll);
                 NativeMethods.UnregisterHotKey(Handle, IdColor);
+                NativeMethods.UnregisterHotKey(Handle, IdRuler);
+                NativeMethods.UnregisterHotKey(Handle, IdMagnifier);
             }
             catch
             {

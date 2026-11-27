@@ -18,6 +18,8 @@ namespace SnapPin
         public string PinHotkey = "F3";
         public string ScrollHotkey = "Ctrl+Alt+S";
         public string ColorHotkey = "F4";
+        public string RulerHotkey = "F6";
+        public string MagnifierHotkey = "F7";
 
         public string SaveDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SnapPin");
@@ -58,6 +60,8 @@ namespace SnapPin
                         case "hotkey.pin": s.PinHotkey = val; break;
                         case "hotkey.scroll": s.ScrollHotkey = val; break;
                         case "hotkey.color": s.ColorHotkey = val; break;
+                        case "hotkey.ruler": s.RulerHotkey = val; break;
+                        case "hotkey.magnifier": s.MagnifierHotkey = val; break;
                         case "save.dir": if (val.Length > 0) s.SaveDir = val; break;
                         case "auto.start": s.AutoStart = val == "1"; break;
                         case "pin.opacity":
@@ -90,6 +94,8 @@ namespace SnapPin
                 lines.Add("hotkey.pin=" + PinHotkey);
                 lines.Add("hotkey.scroll=" + ScrollHotkey);
                 lines.Add("hotkey.color=" + ColorHotkey);
+                lines.Add("hotkey.ruler=" + RulerHotkey);
+                lines.Add("hotkey.magnifier=" + MagnifierHotkey);
                 lines.Add("save.dir=" + SaveDir);
                 lines.Add("auto.start=" + (AutoStart ? "1" : "0"));
                 lines.Add("pin.opacity=" + PinOpacity.ToString(CultureInfo.InvariantCulture));
