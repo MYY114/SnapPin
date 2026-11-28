@@ -2,14 +2,14 @@
 
 轻量截图 + 贴图工具，仿 Snipaste 的核心体验：`F1` 截图、`Ctrl+T` 贴图、`Ctrl+Alt+S` 滚动长截图，全部热键可自定义。
 
-当前版本 **1.5.4**（本地开发版，尚未发布）：新增画笔折线模式；画笔、高亮记号笔、形状和箭头支持独立“实线 / 虚线 / 点线”三态；箭头增加反向和曲线样式；文字增加自动反差描边；不同标注工具分别记忆颜色；修复首次点击二级选项条只聚焦、不执行的问题。高亮记号笔仍默认“直线/折线”模式，1.5.3 的大笔刷连续笔迹修复继续保留；主工具条和二级选项条合并为同一个圆角容器，形状填充改为直接使用边框颜色，工具图标进一步按 Snipaste 风格简化。
+当前版本 **1.5.4**（已发布）：新增画笔折线模式；画笔、高亮记号笔、形状和箭头支持独立“实线 / 虚线 / 点线”三态；箭头增加反向和曲线样式；文字增加自动反差描边；不同标注工具分别记忆颜色；修复首次点击二级选项条只聚焦、不执行的问题。高亮记号笔仍默认“直线/折线”模式，1.5.3 的大笔刷连续笔迹修复继续保留；主工具条和二级选项条合并为同一个圆角容器，形状填充改为直接使用边框颜色，工具图标进一步按 Snipaste 风格简化。
 
 ## 下载
 
-最新公开版为 **1.5.3**：
+最新公开版为 **1.5.4**：
 
-- 安装版：[SnapPin-Setup-1.5.3.exe](https://github.com/MYY114/SnapPin/releases/download/v1.5.3/SnapPin-Setup-1.5.3.exe)
-- 绿色版：[SnapPin.exe](https://github.com/MYY114/SnapPin/releases/download/v1.5.3/SnapPin.exe)
+- 安装版：[SnapPin-Setup-1.5.4.exe](https://github.com/MYY114/SnapPin/releases/download/v1.5.4/SnapPin-Setup-1.5.4.exe)
+- 绿色版：[SnapPin.exe](https://github.com/MYY114/SnapPin/releases/download/v1.5.4/SnapPin.exe)
 
 安装程序会检查 .NET Framework 4.8，安装到 `Program Files\SnapPin`，并创建开始菜单快捷方式；桌面快捷方式为可选。
 
