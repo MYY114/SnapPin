@@ -30,7 +30,7 @@ namespace SnapPin
     internal sealed class EditorOptionsBar : Control
     {
         public const int BarHeight = 34;
-        public const int PreferredWidth = 429;
+        public const int PreferredWidth = 462;
 
         public static readonly string[] Palette =
         {

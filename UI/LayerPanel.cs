@@ -16,6 +16,8 @@ namespace SnapPin
         public bool HasChildren;
         public bool IsActiveGroup;
         public int ChildCount;
+        public bool Locked;
+        public bool ParentLocked;
     }
 
     /// <summary>
@@ -41,6 +43,7 @@ namespace SnapPin
 
         public event Action<int> RowSelected;
         public event Action<int> VisibilityToggled;
+        public event Action<int> LockToggled;
         public event Action<int> ExpandToggled;
         public event Action AddGroupClicked;
         public event Action DuplicateClicked;
@@ -120,6 +123,12 @@ namespace SnapPin
         {
             Rectangle r = RowRect(rowIndex);
             return new Rectangle(r.Right - 28, r.Y + 2, 24, RowHeight - 3);
+        }
+
+        private Rectangle LockRect(int rowIndex)
+        {
+            Rectangle r = RowRect(rowIndex);
+            return new Rectangle(r.Right - 52, r.Y + 4, 20, 20);
         }
 
         private Rectangle ChevronRect(int rowIndex)
@@ -215,6 +224,8 @@ namespace SnapPin
                     DrawLayerRow(g, r, row);
 
                 DrawEye(g, EyeRect(i), row.Visible, i == _hoverRow);
+                DrawLock(g, LockRect(i), row.Locked || row.ParentLocked,
+                    row.IsGroup && row.ParentLocked, i == _hoverRow);
             }
 
             if (_rows.Count == 0)
@@ -315,7 +326,7 @@ namespace SnapPin
             {
                 string countText = childCount.ToString();
                 using (SolidBrush count = new SolidBrush(Color.FromArgb(145, 149, 155)))
-                    g.DrawString(countText, _smallFont, count, r.Right - 52, r.Y + 8);
+                    g.DrawString(countText, _smallFont, count, r.Right - 78, r.Y + 8);
             }
         }
 
@@ -330,6 +341,29 @@ namespace SnapPin
                 ? Color.FromArgb(38, 40, 44) : Color.FromArgb(165, 168, 173)))
                 g.DrawString(row.Name, _rowFont, text, r.X + 46,
                     r.Y + (RowHeight - _rowFont.Height) / 2f);
+        }
+
+        private void DrawLock(Graphics g, Rectangle box, bool locked, bool parentLocked, bool hover)
+        {
+            Color color = locked ? Color.FromArgb(50, 54, 60) : Color.FromArgb(158, 162, 168);
+            using (Pen p = new Pen(color, 1.2f))
+            {
+                Rectangle body = new Rectangle(box.X + 5, box.Y + 9, 10, 8);
+                g.DrawRectangle(p, body);
+                if (locked)
+                {
+                    g.DrawArc(p, box.X + 7, box.Y + 3, 6, 8, 180, 180);
+                    g.DrawLine(p, box.X + 7, box.Y + 7, box.X + 7, box.Y + 9);
+                    g.DrawLine(p, box.X + 13, box.Y + 7, box.X + 13, box.Y + 9);
+                }
+                else
+                {
+                    g.DrawArc(p, box.X + 8, box.Y + 2, 6, 8, 180, 180);
+                    g.DrawLine(p, box.X + 14, box.Y + 6, box.X + 14, box.Y + 9);
+                }
+                if (parentLocked)
+                    g.DrawLine(p, box.X + 3, box.Bottom - 2, box.X + 7, box.Bottom - 2);
+            }
         }
 
         private void DrawEye(Graphics g, Rectangle eye, bool visible, bool hover)
@@ -399,6 +433,11 @@ namespace SnapPin
                 if (VisibilityToggled != null) VisibilityToggled(row);
                 return;
             }
+            if (LockRect(row).Contains(e.Location))
+            {
+                if (LockToggled != null) LockToggled(row);
+                return;
+            }
             if (data.IsGroup && ChevronRect(row).Contains(e.Location))
             {
                 if (ExpandToggled != null) ExpandToggled(row);
@@ -415,6 +454,7 @@ namespace SnapPin
             if (AddGroupRect().Contains(e.Location)) return;
             int row = RowAt(e.Location);
             if (row >= 0 && !EyeRect(row).Contains(e.Location) &&
+                !LockRect(row).Contains(e.Location) &&
                 !( _rows[row].IsGroup && ChevronRect(row).Contains(e.Location)) &&
                 RenameRequested != null)
                 RenameRequested(row);

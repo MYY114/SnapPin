@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>Snipaste 风格的图标工具条：浅灰底、蓝色细边、单排 13 个图标、无文字。</summary>
+    /// <summary>截图标注图标工具条：浅灰底、蓝色细边、单排图标、无文字。</summary>
     internal sealed class EditorToolbar : Control
     {
         public const int IconShape = 0;
@@ -15,17 +15,18 @@ namespace SnapPin
         public const int IconMosaic = 4;
         public const int IconText = 5;
         public const int IconEraser = 6;
-        public const int IconUndo = 7;
-        public const int IconRedo = 8;
-        public const int IconClose = 9;
-        public const int IconPin = 10;
-        public const int IconSave = 11;
-        public const int IconCopy = 12;
+        public const int IconEyedropper = 7;
+        public const int IconUndo = 8;
+        public const int IconRedo = 9;
+        public const int IconClose = 10;
+        public const int IconPin = 11;
+        public const int IconSave = 12;
+        public const int IconCopy = 13;
 
-        // Snipaste 实测：13 个 33px 槽位、总宽 429、总高 34、无左右留白。
+        // 14 个 33px 槽位、总高 34、无左右留白。
         private const int Slot = 33;
         private const int Pad = 0;
-        private const int Count = 13;
+        private const int Count = 14;
         private const int ButtonHeight = 32;
         private const int IconSize = 18;
 
@@ -140,6 +141,8 @@ namespace SnapPin
                     return IconText;
                 case EditorTool.Eraser:
                     return IconEraser;
+                case EditorTool.Eyedropper:
+                    return IconEyedropper;
                 default:
                     return -1;
             }
@@ -219,6 +222,7 @@ namespace SnapPin
                 case IconMosaic: return "马赛克";
                 case IconText: return "文字（点击后直接在画面上输入；底色在颜色圆点里设置）";
                 case IconEraser: return "橡皮擦";
+                case IconEyedropper: return "吸管：点击画面任意位置，吸取颜色替换当前工具颜色";
                 case IconUndo: return "撤销  " + Hk(AppSettings.Current.EditorUndoHotkey);
                 case IconRedo: return "重做  " + Hk(AppSettings.Current.EditorRedoHotkey);
                 case IconClose: return "关闭  Esc";
@@ -281,11 +285,11 @@ namespace SnapPin
                 DrawIcon(g, i, IconBox(i), c);
             }
 
-            // 两个分组竖线（Snipaste 位于第 7、第 9 个槽位的右边界）
+            // 两个分组竖线：绘图工具与历史/窗口操作之间
             using (Pen sep = new Pen(SeparatorColor, 1f))
             {
-                int x1 = Pad + 7 * Slot;
-                int x2 = Pad + 9 * Slot;
+                int x1 = Pad + 8 * Slot;
+                int x2 = Pad + 10 * Slot;
                 g.DrawLine(sep, x1, 8, x1, Height - 9);
                 g.DrawLine(sep, x2, 8, x2, Height - 9);
             }
@@ -422,6 +426,7 @@ namespace SnapPin
                     case IconMosaic: DrawMosaicIcon(g, pen, l, t, c); break;
                     case IconText: DrawTextIcon(g, c, box); break;
                     case IconEraser: DrawEraserIcon(g, pen, l, t, c); break;
+                    case IconEyedropper: DrawEyedropperIcon(g, pen, l, t, c); break;
                     case IconUndo: DrawUndoIcon(g, pen, l, t, false); break;
                     case IconRedo: DrawUndoIcon(g, pen, l, t, true); break;
                     case IconClose: DrawCloseIcon(g, pen, l, t); break;
@@ -447,7 +452,7 @@ namespace SnapPin
 
         private static void DrawShapeIcon(Graphics g, Pen p, float x, float y)
         {
-            // Snipaste 的形状图标：一个方框加一个重叠的圆，保持纯线条。
+            // 形状图标：一个方框加一个重叠的圆，保持纯线条。
             using (GraphicsPath a = RoundedPath(new RectangleF(x + 1.5f, y + 1.5f, 10f, 9.5f), 1.4f))
                 g.DrawPath(p, a);
             g.DrawEllipse(p, x + 7, y + 7, 9, 9);
@@ -455,7 +460,7 @@ namespace SnapPin
 
         private static void DrawArrowIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // Snipaste 的箭头带一个小折角，不是一条笔直斜线。
+            // 箭头带一个小折角，不是一条笔直斜线。
             g.DrawLine(p, x + 2, y + 16, x + 6, y + 10);
             g.DrawLine(p, x + 6, y + 10, x + 10, y + 14);
             g.DrawLine(p, x + 10, y + 14, x + 16, y + 3);
@@ -547,11 +552,24 @@ namespace SnapPin
 
         private static void DrawTextIcon(Graphics g, Color c, Rectangle box)
         {
-            // 简洁的无衬线 T，和 Snipaste 一样只保留一横一竖。
+            // 简洁的无衬线 T，只保留一横一竖。
             using (Pen thick = new Pen(c, 1.8f))
             {
                 g.DrawLine(thick, box.X + 3, box.Y + 3, box.X + 15, box.Y + 3);
                 g.DrawLine(thick, box.X + 9, box.Y + 3, box.X + 9, box.Y + 16);
+            }
+        }
+
+        private static void DrawEyedropperIcon(Graphics g, Pen p, float x, float y, Color c)
+        {
+            // 细长吸管：尾部圆球、斜管身、尖端。
+            g.DrawLine(p, x + 3, y + 16, x + 12, y + 7);
+            g.DrawLine(p, x + 8, y + 12, x + 13, y + 17);
+            g.DrawLine(p, x + 12, y + 7, x + 16, y + 3);
+            using (SolidBrush br = new SolidBrush(c))
+            {
+                g.FillEllipse(br, x + 2, y + 14, 4, 4);
+                g.FillEllipse(br, x + 14, y + 1, 4, 4);
             }
         }
 

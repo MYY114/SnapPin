@@ -21,6 +21,7 @@ namespace SnapPin
         private bool _busy;
         private bool _registered;
         private MagnifierForm _magnifier;
+        private ColorPickerForm _colorPicker;
 
         public MainForm()
         {
@@ -373,12 +374,23 @@ namespace SnapPin
         {
             try
             {
+                if (CaptureOverlay.Active != null && !CaptureOverlay.Active.IsDisposed)
+                {
+                    CaptureOverlay.Active.ToggleColorPicker();
+                    return;
+                }
+
+                if (_colorPicker != null && !_colorPicker.IsDisposed)
+                {
+                    _colorPicker.Close();
+                    return;
+                }
+
                 Rectangle bounds;
                 Bitmap screen = ScreenCapture.CaptureVirtualScreen(out bounds);
-                using (ColorPickerForm picker = new ColorPickerForm(screen, bounds))
-                {
-                    picker.ShowDialog();
-                }
+                _colorPicker = new ColorPickerForm(screen, bounds);
+                _colorPicker.FormClosed += delegate { _colorPicker = null; };
+                _colorPicker.Show();
             }
             catch (Exception ex)
             {

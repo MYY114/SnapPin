@@ -25,6 +25,7 @@ namespace SnapPin
         Number,
         Highlight,
         Eraser,
+        Eyedropper,
         Mouse
     }
 

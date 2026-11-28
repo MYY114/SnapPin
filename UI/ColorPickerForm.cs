@@ -73,7 +73,7 @@ namespace SnapPin
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape)
+            if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.F4)
             {
                 Close();
             }

@@ -58,6 +58,10 @@ namespace SnapPin
         private StrokeStyle _penStroke = StrokeStyle.Solid;
         private readonly Dictionary<EditorTool, Color> _inkByTool = new Dictionary<EditorTool, Color>();
         private EditorTool _inkTool = EditorTool.Rect;
+        private EditorTool _eyedropperReturnTool = EditorTool.Mouse;
+        private EditorTool _eyedropperTargetTool = EditorTool.Rect;
+        private ColorPickerForm _colorPicker;
+        internal static CaptureOverlay Active;
         private bool _shapeFill;
         private bool _textFill;
         private bool _textOutline;
@@ -154,6 +158,7 @@ namespace SnapPin
             public Bitmap Content;
             public Rectangle Bounds;
             public bool Visible = true;
+            public bool Locked;
             public float Angle;
             public LayerGroup Group;
         }
@@ -164,6 +169,7 @@ namespace SnapPin
             public readonly List<AnnotLayer> Layers = new List<AnnotLayer>();
             public bool Visible = true;
             public bool Expanded = true;
+            public bool Locked;
         }
 
         private sealed class LayerRowTarget
@@ -179,6 +185,7 @@ namespace SnapPin
             public Bitmap Content;
             public Rectangle Bounds;
             public bool Visible;
+            public bool Locked;
             public float Angle;
         }
 
@@ -187,6 +194,7 @@ namespace SnapPin
             public string Name;
             public bool Visible;
             public bool Expanded;
+            public bool Locked;
             public List<LayerSnapshot> Layers;
         }
 
@@ -331,6 +339,7 @@ namespace SnapPin
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            Active = this;
             Activate();
             BringToFront();
             Cursor = Cursors.Cross;
@@ -1058,6 +1067,25 @@ namespace SnapPin
             Invalidate();
         }
 
+        internal void ToggleColorPicker()
+        {
+            if (_colorPicker != null && !_colorPicker.IsDisposed)
+            {
+                _colorPicker.Close();
+                _colorPicker = null;
+                return;
+            }
+            if (_screen == null) return;
+            Bitmap screen = (Bitmap)_screen.Clone();
+            _colorPicker = new ColorPickerForm(screen, _screenBounds);
+            _colorPicker.FormClosed += delegate
+            {
+                _colorPicker = null;
+                if (!IsDisposed) Activate();
+            };
+            _colorPicker.Show();
+        }
+
         private void OnToolbarCommand(int index)
         {
             _cursor = new Point(-1, -1);
@@ -1105,6 +1133,16 @@ namespace SnapPin
                 case EditorToolbar.IconEraser:
                     if (_tool == EditorTool.Eraser) { EnterMouseMode(); return; }
                     _tool = EditorTool.Eraser;
+                    Cursor = Cursors.Cross;
+                    ShowOptionsForTool();
+                    break;
+                case EditorToolbar.IconEyedropper:
+                    if (_tool == EditorTool.Eyedropper) { EnterMouseMode(); return; }
+                    _eyedropperReturnTool = _tool;
+                    _eyedropperTargetTool = ToolUsesInk(_tool)
+                        ? _tool
+                        : (ToolUsesInk(_inkTool) ? _inkTool : _shapeTool);
+                    _tool = EditorTool.Eyedropper;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
@@ -1218,6 +1256,7 @@ namespace SnapPin
         /// <summary>切换工具时保存上一个工具的颜色，并恢复目标工具记住的颜色。</summary>
         private void SyncInkForTool()
         {
+            if (_tool == EditorTool.Eyedropper) return;
             if (_inkTool == _tool) return;
             _inkByTool[_inkTool] = _ink;
             Color saved;
@@ -1304,7 +1343,7 @@ namespace SnapPin
             int oh = optionsVisible ? _optionsBar.Height : 0;
             int totalH = th + oh;
 
-            // Snipaste 实测：工具条右边缘与选区右边缘对齐，距选区底边 7px。
+            // 工具条右边缘与选区右边缘对齐，距选区底边 7px。
             int x = _sel.Right - tw;
             if (x + tw > ClientSize.Width - 8) x = ClientSize.Width - tw - 8;
             if (x < 8) x = 8;
@@ -1588,8 +1627,63 @@ namespace SnapPin
             try { Clipboard.SetText(ColorLoupe.Format(c, IsShiftDown())); } catch { }
         }
 
+        private void PickEyedropperColor(Point p)
+        {
+            Color c;
+            if (_editing && _work != null && _sel.Contains(p))
+            {
+                int x = p.X - _sel.Left;
+                int y = p.Y - _sel.Top;
+                if (x < 0 || y < 0 || x >= _work.Width || y >= _work.Height) return;
+                c = _work.GetPixel(x, y);
+            }
+            else if (_screen != null && p.X >= 0 && p.Y >= 0 &&
+                     p.X < _screen.Width && p.Y < _screen.Height)
+            {
+                c = _screen.GetPixel(p.X, p.Y);
+            }
+            else
+            {
+                return;
+            }
+
+            _ink = c;
+            _inkByTool[_eyedropperTargetTool] = c;
+            _inkTool = _eyedropperTargetTool;
+
+            EditorTool back = _eyedropperReturnTool;
+            _tool = back == EditorTool.Eyedropper ? EditorTool.Mouse : back;
+            _cursor = new Point(-1, -1);
+            if (_tool == EditorTool.Mouse)
+            {
+                if (_optionsBar != null) _optionsBar.Visible = false;
+                Cursor = Cursors.Default;
+            }
+            else
+            {
+                Cursor = Cursors.Cross;
+                ShowOptionsForTool();
+            }
+            UpdateToolButtons();
+            Invalidate();
+        }
+
         private void DrawHoverInfo(Graphics g)
         {
+            if (_tool == EditorTool.Eyedropper && _screen != null &&
+                _cursor.X >= 0 && _cursor.Y >= 0)
+            {
+                Bitmap source = _editing && _work != null && _sel.Contains(_cursor)
+                    ? _work : _screen;
+                Point origin = source == _work
+                    ? new Point(_screenBounds.X + _sel.Left, _screenBounds.Y + _sel.Top)
+                    : _screenBounds.Location;
+                Point eyeScreenPoint = new Point(_screenBounds.X + _cursor.X, _screenBounds.Y + _cursor.Y);
+                ColorLoupe.Draw(g, source, origin, eyeScreenPoint, _cursor, ClientSize,
+                    IsShiftDown(), LoupeAvoidRect());
+                return;
+            }
+
             if (!_editing || _work == null || _textInput != null) return;
             if (_cursor.X < _sel.Left || _cursor.Y < _sel.Top ||
                 _cursor.X >= _sel.Right || _cursor.Y >= _sel.Bottom) return;
@@ -1796,6 +1890,12 @@ namespace SnapPin
             {
                 CommitText();
                 if (_sel.Contains(e.Location) && _tool != EditorTool.Mouse) return;
+            }
+
+            if (_tool == EditorTool.Eyedropper)
+            {
+                PickEyedropperColor(e.Location);
+                return;
             }
 
             if (_curveAdjusting)
@@ -3099,7 +3199,7 @@ namespace SnapPin
             _textPos = new Point(client.X - _sel.Left, client.Y - _sel.Top);
 
             // 真正显示的文字由 DrawTextEditor 直接画在画面上，这个 1×1 的 TextBox
-            // 只负责接键盘和输入法，不再出现 Snipaste 里那种输入框和阴影。
+            // 只负责接键盘和输入法，不再出现额外的输入框和阴影。
             TextBox tb = new TextBox();
             tb.Font = new Font("Microsoft YaHei", 12f);
             tb.BorderStyle = BorderStyle.None;
@@ -3270,6 +3370,7 @@ namespace SnapPin
                 gs.Name = group.Name;
                 gs.Visible = group.Visible;
                 gs.Expanded = group.Expanded;
+                gs.Locked = group.Locked;
                 gs.Layers = new List<LayerSnapshot>();
                 foreach (AnnotLayer layer in group.Layers)
                 {
@@ -3278,6 +3379,7 @@ namespace SnapPin
                     s.Content = layer.Content;
                     s.Bounds = layer.Bounds;
                     s.Visible = layer.Visible;
+                    s.Locked = layer.Locked;
                     s.Angle = layer.Angle;
                     gs.Layers.Add(s);
                 }
@@ -3304,6 +3406,7 @@ namespace SnapPin
                     group.Name = gs.Name;
                     group.Visible = gs.Visible;
                     group.Expanded = gs.Expanded;
+                    group.Locked = gs.Locked;
                     if (gs.Layers != null)
                     {
                         foreach (LayerSnapshot s in gs.Layers)
@@ -3313,6 +3416,7 @@ namespace SnapPin
                             layer.Content = s.Content;
                             layer.Bounds = s.Bounds;
                             layer.Visible = s.Visible;
+                            layer.Locked = s.Locked;
                             layer.Angle = s.Angle;
                             layer.Group = group;
                             group.Layers.Add(layer);
@@ -3382,6 +3486,34 @@ namespace SnapPin
         {
             if (layer == null || !layer.Visible) return false;
             return layer.Group == null || layer.Group.Visible;
+        }
+
+        private static bool ToolUsesInk(EditorTool tool)
+        {
+            switch (tool)
+            {
+                case EditorTool.Rect:
+                case EditorTool.Ellipse:
+                case EditorTool.RoundRect:
+                case EditorTool.Line:
+                case EditorTool.Number:
+                case EditorTool.Arrow:
+                case EditorTool.DoubleArrow:
+                case EditorTool.ReverseArrow:
+                case EditorTool.CurvedArrow:
+                case EditorTool.Pen:
+                case EditorTool.Highlight:
+                case EditorTool.Text:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsLayerLocked(AnnotLayer layer)
+        {
+            if (layer == null) return false;
+            return layer.Locked || (layer.Group != null && layer.Group.Locked);
         }
 
         private void ClearLayers()
@@ -3646,6 +3778,23 @@ namespace SnapPin
                 RefreshLayerPanel();
                 Invalidate();
             };
+            panel.LockToggled += delegate(int row)
+            {
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
+                EndMarkerInteraction();
+                PushLayerUndo();
+                if (target.IsGroup)
+                {
+                    target.Group.Locked = !target.Group.Locked;
+                }
+                else if (target.Layer != null)
+                {
+                    target.Layer.Locked = !target.Layer.Locked;
+                }
+                RefreshLayerPanel();
+                Invalidate();
+            };
             panel.AddGroupClicked += delegate { AddLayerGroup(); };
             panel.DuplicateClicked += delegate { DuplicateSelectedItem(); };
             panel.DeleteClicked += delegate(int row)
@@ -3700,6 +3849,7 @@ namespace SnapPin
                 groupRow.HasChildren = group.Layers.Count > 0;
                 groupRow.IsActiveGroup = group == _activeGroup;
                 groupRow.ChildCount = group.Layers.Count;
+                groupRow.Locked = group.Locked;
                 rows.Add(groupRow);
                 LayerRowTarget groupTarget = new LayerRowTarget();
                 groupTarget.Group = group;
@@ -3714,6 +3864,8 @@ namespace SnapPin
                     layerRow.Name = layer.Name;
                     layerRow.Visible = layer.Visible;
                     layerRow.IsGroup = false;
+                    layerRow.Locked = layer.Locked;
+                    layerRow.ParentLocked = group.Locked;
                     rows.Add(layerRow);
                     LayerRowTarget layerTarget = new LayerRowTarget();
                     layerTarget.Group = group;
@@ -3755,7 +3907,8 @@ namespace SnapPin
                 DuplicateGroup(_selectedGroup);
                 return;
             }
-            if (_selectedLayer == null || _selectedLayer.Content == null) return;
+            if (_selectedLayer == null || _selectedLayer.Content == null ||
+                IsLayerLocked(_selectedLayer)) return;
             EndMarkerInteraction();
             PushLayerUndo();
             AnnotLayer copy = new AnnotLayer();
@@ -3765,6 +3918,7 @@ namespace SnapPin
                 _selectedLayer.Bounds.Y + 12,
                 _selectedLayer.Bounds.Width, _selectedLayer.Bounds.Height);
             copy.Visible = _selectedLayer.Visible;
+            copy.Locked = _selectedLayer.Locked;
             copy.Angle = _selectedLayer.Angle;
             LayerGroup group = _selectedLayer.Group ?? EnsureActiveGroup();
             copy.Group = group;
@@ -3781,13 +3935,14 @@ namespace SnapPin
 
         private void DuplicateGroup(LayerGroup group)
         {
-            if (group == null) return;
+            if (group == null || group.Locked) return;
             EndMarkerInteraction();
             PushLayerUndo();
             LayerGroup copy = new LayerGroup();
             copy.Name = group.Name + " 副本";
             copy.Visible = group.Visible;
             copy.Expanded = group.Expanded;
+            copy.Locked = group.Locked;
             foreach (AnnotLayer layer in group.Layers)
             {
                 if (layer.Content == null) continue;
@@ -3797,6 +3952,7 @@ namespace SnapPin
                 child.Bounds = new Rectangle(layer.Bounds.X + 12, layer.Bounds.Y + 12,
                     layer.Bounds.Width, layer.Bounds.Height);
                 child.Visible = layer.Visible;
+                child.Locked = layer.Locked;
                 child.Angle = layer.Angle;
                 child.Group = copy;
                 copy.Layers.Add(child);
@@ -3828,6 +3984,7 @@ namespace SnapPin
         private void NudgeSelectedLayer(int dx, int dy)
         {
             if (_selectedLayer == null || (dx == 0 && dy == 0)) return;
+            if (IsLayerLocked(_selectedLayer)) return;
             EndMarkerInteraction();
             PushLayerUndo();
             _selectedLayer.Bounds = new Rectangle(
@@ -3843,6 +4000,7 @@ namespace SnapPin
         private void NudgeSelectedGroup(int dx, int dy)
         {
             if (_selectedGroup == null || (dx == 0 && dy == 0)) return;
+            if (_selectedGroup.Locked) return;
             EndMarkerInteraction();
             PushLayerUndo();
             foreach (AnnotLayer layer in _selectedGroup.Layers)
@@ -3857,7 +4015,7 @@ namespace SnapPin
 
         private void DeleteLayer(AnnotLayer layer)
         {
-            if (layer == null || layer.Group == null) return;
+            if (layer == null || layer.Group == null || IsLayerLocked(layer)) return;
             int index = layer.Group.Layers.IndexOf(layer);
             if (index < 0) return;
             EndMarkerInteraction();
@@ -3872,7 +4030,7 @@ namespace SnapPin
 
         private void DeleteGroup(LayerGroup group)
         {
-            if (group == null) return;
+            if (group == null || group.Locked) return;
             int index = _groups.IndexOf(group);
             if (index < 0) return;
             EndMarkerInteraction();
@@ -3890,7 +4048,7 @@ namespace SnapPin
 
         private void MoveLayerOrder(AnnotLayer layer, int delta)
         {
-            if (layer == null || layer.Group == null || delta == 0) return;
+            if (layer == null || layer.Group == null || delta == 0 || IsLayerLocked(layer)) return;
             List<AnnotLayer> list = layer.Group.Layers;
             int index = list.IndexOf(layer);
             if (index < 0) return;
@@ -3910,7 +4068,7 @@ namespace SnapPin
 
         private void MoveGroupOrder(LayerGroup group, int delta)
         {
-            if (group == null || delta == 0) return;
+            if (group == null || delta == 0 || group.Locked) return;
             int index = _groups.IndexOf(group);
             if (index < 0) return;
             int target = index - delta;
@@ -3972,7 +4130,7 @@ namespace SnapPin
             for (int i = _layers.Count - 1; i >= 0; i--)
             {
                 AnnotLayer layer = _layers[i];
-                if (!IsLayerVisible(layer) || layer.Content == null) continue;
+                if (!IsLayerVisible(layer) || IsLayerLocked(layer) || layer.Content == null) continue;
                 Rectangle b = layer.Bounds;
                 PointF local = RotatePoint(rel, LayerCenter(layer), -layer.Angle);
                 if (local.X < b.Left || local.X >= b.Right ||
@@ -4004,7 +4162,7 @@ namespace SnapPin
             for (int i = _layers.Count - 1; i >= 0; i--)
             {
                 AnnotLayer layer = _layers[i];
-                if (!IsLayerVisible(layer) || layer.Content == null) continue;
+                if (!IsLayerVisible(layer) || IsLayerLocked(layer) || layer.Content == null) continue;
                 Rectangle b = layer.Bounds;
                 PointF local = RotatePoint(rel, LayerCenter(layer), -layer.Angle);
                 if (local.X >= b.Left && local.X < b.Right &&
@@ -4038,7 +4196,7 @@ namespace SnapPin
 
         private void BeginLayerResize(int handle, Point point)
         {
-            if (_selectedLayer == null) return;
+            if (_selectedLayer == null || IsLayerLocked(_selectedLayer)) return;
             _layerResizing = true;
             _layerResizeHandle = handle;
             _layerResizePoint = point;
@@ -4068,7 +4226,7 @@ namespace SnapPin
 
         private void BeginLayerRotate(Point point)
         {
-            if (_selectedLayer == null) return;
+            if (_selectedLayer == null || IsLayerLocked(_selectedLayer)) return;
             EndMarkerInteraction();
             _layerRotating = true;
             _layerResizing = false;
@@ -4122,10 +4280,17 @@ namespace SnapPin
                 g.TranslateTransform(-center.X, -center.Y);
             }
 
-            using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.4f))
+            bool locked = IsLayerLocked(_selectedLayer);
+            using (Pen p = new Pen(locked ? Color.FromArgb(145, 148, 154) : Color.FromArgb(30, 136, 229), 1.4f))
             {
                 p.DashStyle = DashStyle.Dash;
                 g.DrawRectangle(p, r);
+            }
+            if (locked)
+            {
+                DrawLockBadge(g, new Point(r.Left + 8, r.Top + 8));
+                g.Restore(state);
+                return;
             }
 
             if (_tool == EditorTool.Mouse && !_layerResizing && !_layerRotating)
@@ -4152,6 +4317,17 @@ namespace SnapPin
                 }
             }
             g.Restore(state);
+        }
+
+        private static void DrawLockBadge(Graphics g, Point at)
+        {
+            using (SolidBrush bg = new SolidBrush(Color.White))
+                g.FillRectangle(bg, at.X - 2, at.Y - 2, 18, 18);
+            using (Pen p = new Pen(Color.FromArgb(70, 74, 80), 1.2f))
+            {
+                g.DrawRectangle(p, at.X + 4, at.Y + 8, 10, 8);
+                g.DrawArc(p, at.X + 6, at.Y + 2, 6, 8, 180, 180);
+            }
         }
 
         private void DrawSelectedGroup(Graphics g)
@@ -4227,7 +4403,8 @@ namespace SnapPin
 
         private int HitLayerHandle(Point p)
         {
-            if (_tool != EditorTool.Mouse || _selectedLayer == null || !IsLayerVisible(_selectedLayer))
+            if (_tool != EditorTool.Mouse || _selectedLayer == null ||
+                !IsLayerVisible(_selectedLayer) || IsLayerLocked(_selectedLayer))
                 return -1;
             PointF local = RotatePoint(new PointF(p.X, p.Y),
                 LayerClientCenter(_selectedLayer), -_selectedLayer.Angle);
@@ -4507,8 +4684,12 @@ namespace SnapPin
 
         protected override void Dispose(bool disposing)
         {
+            if (Active == this) Active = null;
             if (disposing)
             {
+                if (_colorPicker != null && !_colorPicker.IsDisposed)
+                    _colorPicker.Close();
+                _colorPicker = null;
                 if (_badgeFont != null) _badgeFont.Dispose();
                 if (_tipFont != null) _tipFont.Dispose();
                 if (_screen != null) _screen.Dispose();
