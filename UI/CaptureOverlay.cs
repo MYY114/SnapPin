@@ -821,7 +821,7 @@ namespace SnapPin
                 _shapeTool = tool;
                 _tool = tool;
                 UpdateToolButtons();
-                UpdateOptionsBarState();
+                ShowOptionsForTool();
                 Invalidate();
             };
             options.ArrowPicked += delegate(EditorTool tool)
@@ -1106,7 +1106,8 @@ namespace SnapPin
             int th = _toolbar.Height;
             if (tw <= 0) tw = EditorToolbar.PreferredWidth;
             if (th <= 0) th = EditorToolbar.BarHeight;
-            int oh = (_optionsBar != null && _optionsBar.Visible) ? _optionsBar.Height : 0;
+            bool optionsVisible = _optionsBar != null && _optionsBar.Visible;
+            int oh = optionsVisible ? _optionsBar.Height : 0;
             int totalH = th + oh;
 
             // Snipaste 实测：工具条右边缘与选区右边缘对齐，距选区底边 7px。
@@ -1118,8 +1119,12 @@ namespace SnapPin
             if (y + totalH > ClientSize.Height - 8) y = _sel.Top - totalH - 7;
             if (y < 8) y = 8;
 
+            // 二级选项条和主工具条拼成同一个圆角矩形，只在需要时向下展开。
+            _toolbar.AttachedBottom = optionsVisible;
+            if (_optionsBar != null) _optionsBar.AttachedTop = optionsVisible;
+
             _toolbar.Location = new Point(x, y);
-            if (_optionsBar != null && _optionsBar.Visible)
+            if (optionsVisible)
                 _optionsBar.Location = new Point(x, y + th);
         }
 
@@ -1443,7 +1448,7 @@ namespace SnapPin
             using (Pen p = new Pen(_ink, _width))
             {
                 if (DashForTool(_tool)) p.DashStyle = DashStyle.Dash;
-                using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, _ink)))
+                using (SolidBrush fill = new SolidBrush(_ink))
                 {
                     if (_tool == EditorTool.Rect)
                     {
@@ -1729,7 +1734,7 @@ namespace SnapPin
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (Pen pen = new Pen(_ink, _width))
-                using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, _ink)))
+                using (SolidBrush fill = new SolidBrush(_ink))
                 {
                     if (DashForTool(_tool)) pen.DashStyle = DashStyle.Dash;
 

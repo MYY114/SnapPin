@@ -41,6 +41,7 @@ namespace SnapPin
         private int _hover = -1;
         private int _pressed = -1;
         private bool _dotHover;
+        private bool _attachedBottom;
         private string _tipText = "";
 
         public event Action<int> CommandClicked;
@@ -99,6 +100,19 @@ namespace SnapPin
             set { _canRedo = value; Invalidate(); }
         }
 
+        /// <summary>与二级选项条拼成同一个圆角容器时，底部不再画独立边框。</summary>
+        public bool AttachedBottom
+        {
+            get { return _attachedBottom; }
+            set
+            {
+                if (_attachedBottom == value) return;
+                _attachedBottom = value;
+                UpdateRegion();
+                Invalidate();
+            }
+        }
+
         private int ActiveIconIndex()
         {
             switch (_activeTool)
@@ -135,7 +149,8 @@ namespace SnapPin
 
         private void UpdateRegion()
         {
-            using (GraphicsPath path = RoundedPath(new RectangleF(0, 0, Width, Height), 3f))
+            using (GraphicsPath path = RoundedRectPath(
+                new RectangleF(0, 0, Width, Height), 3f, true, !_attachedBottom))
                 Region = new Region(path);
         }
 
@@ -218,13 +233,14 @@ namespace SnapPin
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            using (GraphicsPath path = RoundedPath(new RectangleF(0, 0, Width - 1, Height - 1), 3f))
-            {
-                using (SolidBrush fill = new SolidBrush(BarBack))
-                    g.FillPath(fill, path);
-                using (Pen border = new Pen(BorderColor, 1f))
-                    g.DrawPath(border, path);
-            }
+            RectangleF chrome = new RectangleF(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath fillPath = RoundedRectPath(chrome, 3f, true, !_attachedBottom))
+            using (SolidBrush fill = new SolidBrush(BarBack))
+                g.FillPath(fill, fillPath);
+
+            using (GraphicsPath borderPath = BorderPath(chrome, 3f, true, !_attachedBottom))
+            using (Pen border = new Pen(BorderColor, 1f))
+                g.DrawPath(border, borderPath);
 
             int activeIndex = ActiveIconIndex();
             for (int i = 0; i < Count; i++)
@@ -417,17 +433,15 @@ namespace SnapPin
 
         private static void DrawShapeIcon(Graphics g, Pen p, float x, float y)
         {
-            using (GraphicsPath a = RoundedPath(new RectangleF(x + 1, y + 1, 11, 10), 1.8f))
+            // Snipaste 的形状图标：一个方框加一个重叠的圆，保持纯线条。
+            using (GraphicsPath a = RoundedPath(new RectangleF(x + 1.5f, y + 1.5f, 10f, 9.5f), 1.4f))
                 g.DrawPath(p, a);
-
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(150, p.Color)))
-                g.FillEllipse(fill, x + 7, y + 7, 10, 9);
-            g.DrawEllipse(p, x + 7, y + 7, 10, 9);
+            g.DrawEllipse(p, x + 7, y + 7, 9, 9);
         }
 
         private static void DrawArrowIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // Snipaste 的箭头带一个折角，不是一条直线。
+            // Snipaste 的箭头带一个小折角，不是一条笔直斜线。
             g.DrawLine(p, x + 2, y + 16, x + 6, y + 10);
             g.DrawLine(p, x + 6, y + 10, x + 10, y + 14);
             g.DrawLine(p, x + 10, y + 14, x + 16, y + 3);
@@ -443,9 +457,6 @@ namespace SnapPin
 
         private static void DrawPenIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            using (SolidBrush br = new SolidBrush(c))
-                g.FillEllipse(br, x + 12, y + 1, 5, 6);
-
             PointF[] body =
             {
                 new PointF(x + 3, y + 16),
@@ -457,6 +468,19 @@ namespace SnapPin
             };
             g.DrawPolygon(p, body);
             g.DrawLine(p, x + 5, y + 11, x + 8, y + 15);
+            g.DrawLine(p, x + 12, y + 4, x + 15, y + 7);
+
+            using (SolidBrush br = new SolidBrush(c))
+            {
+                // 圆笔帽
+                g.FillEllipse(br, x + 13, y + 1, 4, 4);
+                g.FillPolygon(br, new PointF[]
+                {
+                    new PointF(x + 3, y + 16),
+                    new PointF(x + 4.2f, y + 13.2f),
+                    new PointF(x + 6.2f, y + 16)
+                });
+            }
         }
 
         private static void DrawMarkerIcon(Graphics g, Pen p, float x, float y, Color c)
@@ -464,52 +488,56 @@ namespace SnapPin
             PointF[] body =
             {
                 new PointF(x + 2, y + 15),
-                new PointF(x + 4, y + 9),
-                new PointF(x + 13, y + 2),
-                new PointF(x + 17, y + 6),
-                new PointF(x + 8, y + 16),
-                new PointF(x + 2, y + 15)
+                new PointF(x + 5, y + 8),
+                new PointF(x + 12, y + 2),
+                new PointF(x + 16, y + 6),
+                new PointF(x + 9, y + 14),
+                new PointF(x + 4, y + 16)
             };
             g.DrawPolygon(p, body);
-            g.DrawLine(p, x + 4, y + 9, x + 8, y + 16);
+            g.DrawLine(p, x + 4.5f, y + 9.5f, x + 8, y + 14);
 
             using (SolidBrush br = new SolidBrush(c))
+            {
+                // 记号笔的粗笔帽和斜切笔尖
+                g.FillPolygon(br, new PointF[]
+                {
+                    new PointF(x + 11.5f, y + 2.2f),
+                    new PointF(x + 15.8f, y + 6.5f),
+                    new PointF(x + 14, y + 8),
+                    new PointF(x + 10, y + 4)
+                });
                 g.FillPolygon(br, new PointF[]
                 {
                     new PointF(x + 2, y + 16),
-                    new PointF(x + 3, y + 13),
-                    new PointF(x + 6, y + 16)
+                    new PointF(x + 3.2f, y + 10.5f),
+                    new PointF(x + 7.5f, y + 16)
                 });
+            }
         }
 
         private static void DrawMosaicIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            float s = 7f;
-            g.DrawRectangle(p, x + 2, y + 2, s, s);
-            g.DrawRectangle(p, x + 2 + s, y + 2, s, s);
-            g.DrawRectangle(p, x + 2, y + 2 + s, s, s);
-            g.DrawRectangle(p, x + 2 + s, y + 2 + s, s, s);
+            float s = 6.4f;
+            g.DrawRectangle(p, x + 2.5f, y + 2.5f, s, s);
+            g.DrawRectangle(p, x + 2.5f + s, y + 2.5f, s, s);
+            g.DrawRectangle(p, x + 2.5f, y + 2.5f + s, s, s);
+            g.DrawRectangle(p, x + 2.5f + s, y + 2.5f + s, s, s);
 
             using (SolidBrush br = new SolidBrush(c))
             {
-                g.FillRectangle(br, x + 2 + s + 0.7f, y + 2.7f, s - 1.4f, s - 1.4f);
-                g.FillRectangle(br, x + 2.7f, y + 2 + s + 0.7f, s - 1.4f, s - 1.4f);
+                g.FillRectangle(br, x + 3.2f + s, y + 3.2f, s - 1.2f, s - 1.2f);
+                g.FillRectangle(br, x + 3.2f, y + 3.2f + s, s - 1.2f, s - 1.2f);
             }
         }
 
         private static void DrawTextIcon(Graphics g, Color c, Rectangle box)
         {
-            // 直接用线条画衬线 T，避免 DrawString 的 ClearType 彩边。
-            using (Pen thick = new Pen(c, 2.0f))
+            // 简洁的无衬线 T，和 Snipaste 一样只保留一横一竖。
+            using (Pen thick = new Pen(c, 1.8f))
             {
                 g.DrawLine(thick, box.X + 3, box.Y + 3, box.X + 15, box.Y + 3);
                 g.DrawLine(thick, box.X + 9, box.Y + 3, box.X + 9, box.Y + 16);
-            }
-            using (Pen thin = new Pen(c, 1.3f))
-            {
-                g.DrawLine(thin, box.X + 2, box.Y + 1, box.X + 2, box.Y + 5);
-                g.DrawLine(thin, box.X + 16, box.Y + 1, box.X + 16, box.Y + 5);
-                g.DrawLine(thin, box.X + 7, box.Y + 16, box.X + 11, box.Y + 16);
             }
         }
 
@@ -517,23 +545,23 @@ namespace SnapPin
         {
             PointF[] body =
             {
-                new PointF(x + 2, y + 14),
-                new PointF(x + 9, y + 3),
+                new PointF(x + 2, y + 13),
+                new PointF(x + 8, y + 3),
                 new PointF(x + 17, y + 9),
-                new PointF(x + 10, y + 19)
+                new PointF(x + 11, y + 18)
             };
 
-            // Snipaste 的橡皮是一块斜放的橡皮，右半块实心、左半块留白。
+            // 斜放橡皮：右下块实心，左上半块留白。
             using (SolidBrush br = new SolidBrush(c))
                 g.FillPolygon(br, new PointF[]
                 {
-                    new PointF(x + 9, y + 3),
+                    new PointF(x + 8, y + 3),
                     new PointF(x + 17, y + 9),
-                    new PointF(x + 10, y + 19)
+                    new PointF(x + 11, y + 18)
                 });
 
             g.DrawPolygon(p, body);
-            g.DrawLine(p, x + 3.5f, y + 13.5f, x + 10, y + 19);
+            g.DrawLine(p, x + 3.2f, y + 11.8f, x + 11, y + 18);
         }
 
         private static void DrawUndoIcon(Graphics g, Pen p, float x, float y, bool redo)
@@ -547,28 +575,20 @@ namespace SnapPin
                 y = 0;
             }
 
-            using (SolidBrush br = new SolidBrush(p.Color))
+            using (GraphicsPath body = new GraphicsPath())
             {
-                // 实心左侧箭头
+                body.AddBezier(x + 15, y + 15, x + 16, y + 8, x + 12, y + 4, x + 6, y + 4);
+                using (Pen curve = new Pen(p.Color, 1.8f))
+                    g.DrawPath(curve, body);
+            }
+
+            using (SolidBrush br = new SolidBrush(p.Color))
                 g.FillPolygon(br, new PointF[]
                 {
-                    new PointF(x + 1, y + 9),
-                    new PointF(x + 7, y + 3),
-                    new PointF(x + 7, y + 15)
+                    new PointF(x + 2, y + 4),
+                    new PointF(x + 7, y + 1),
+                    new PointF(x + 7, y + 7)
                 });
-
-                // 圆润的弯钩
-                using (GraphicsPath body = new GraphicsPath())
-                {
-                    body.AddBezier(x + 7, y + 7, x + 10, y + 5, x + 13, y + 7, x + 14, y + 10);
-                    body.AddLine(x + 14, y + 10, x + 14, y + 17);
-                    body.AddLine(x + 14, y + 17, x + 9, y + 17);
-                    body.AddLine(x + 9, y + 17, x + 9, y + 12);
-                    body.AddBezier(x + 9, y + 12, x + 8, y + 10, x + 7, y + 9, x + 7, y + 9);
-                    body.CloseFigure();
-                    g.FillPath(br, body);
-                }
-            }
 
             g.Restore(state);
         }
@@ -581,22 +601,19 @@ namespace SnapPin
 
         private static void DrawPinIcon(Graphics g, Pen p, float x, float y, Color c)
         {
+            // 简洁图钉：圆头 + 小梯形 + 细针。
             using (SolidBrush br = new SolidBrush(c))
             {
+                g.FillEllipse(br, x + 7, y + 1, 5, 5);
                 g.FillPolygon(br, new PointF[]
                 {
-                    new PointF(x + 8, y + 1),
-                    new PointF(x + 16, y + 5),
-                    new PointF(x + 13, y + 10),
-                    new PointF(x + 9, y + 9),
-                    new PointF(x + 5, y + 11),
-                    new PointF(x + 4, y + 7)
+                    new PointF(x + 5.5f, y + 6),
+                    new PointF(x + 13.5f, y + 6),
+                    new PointF(x + 11.5f, y + 10),
+                    new PointF(x + 8.5f, y + 10)
                 });
             }
-            g.DrawLine(p, x + 4, y + 7, x + 1, y + 5);
-            g.DrawLine(p, x + 6, y + 10, x + 1, y + 15);
-            g.DrawLine(p, x + 8, y + 10, x + 11, y + 14);
-            g.DrawLine(p, x + 11, y + 11, x + 14, y + 14);
+            g.DrawLine(p, x + 10, y + 10, x + 14, y + 16);
         }
 
         private static void DrawSaveIcon(Graphics g, Pen p, float x, float y)
@@ -618,6 +635,64 @@ namespace SnapPin
         {
             g.DrawRectangle(p, x + 2, y + 2, 11, 12);
             g.DrawRectangle(p, x + 6, y + 5, 11, 12);
+        }
+
+        private static GraphicsPath RoundedRectPath(RectangleF r, float radius, bool roundTop, bool roundBottom)
+        {
+            GraphicsPath path = new GraphicsPath();
+            if (r.Width < 1f || r.Height < 1f)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+
+            float d = Math.Min(Math.Max(1f, radius * 2f), Math.Min(r.Width, r.Height));
+            float tl = roundTop ? d : 0f;
+            float tr = roundTop ? d : 0f;
+            float br = roundBottom ? d : 0f;
+            float bl = roundBottom ? d : 0f;
+
+            path.StartFigure();
+            if (tl > 0f) path.AddArc(r.X, r.Y, d, d, 180, 90);
+            else path.AddLine(r.X, r.Y, r.X, r.Y);
+            path.AddLine(r.X + tl, r.Y, r.Right - tr, r.Y);
+            if (tr > 0f) path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddLine(r.Right, r.Y + tr, r.Right, r.Bottom - br);
+            if (br > 0f) path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddLine(r.Right - br, r.Bottom, r.X + bl, r.Bottom);
+            if (bl > 0f) path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.AddLine(r.X, r.Bottom - bl, r.X, r.Y + tl);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static GraphicsPath BorderPath(RectangleF r, float radius, bool roundTop, bool roundBottom)
+        {
+            if (roundTop == roundBottom)
+                return RoundedRectPath(r, radius, roundTop, roundBottom);
+
+            float d = Math.Min(Math.Max(1f, radius * 2f), Math.Min(r.Width, r.Height));
+            GraphicsPath path = new GraphicsPath();
+            path.StartFigure();
+
+            if (!roundTop && roundBottom)
+            {
+                path.AddLine(r.X, r.Y, r.X, r.Bottom - d);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.AddLine(r.X + d, r.Bottom, r.Right - d, r.Bottom);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddLine(r.Right, r.Bottom - d, r.Right, r.Y);
+            }
+            else
+            {
+                path.AddLine(r.X, r.Bottom, r.X, r.Y + d);
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddLine(r.X + d, r.Y, r.Right - d, r.Y);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddLine(r.Right, r.Y + d, r.Right, r.Bottom);
+            }
+
+            return path;
         }
 
         private static GraphicsPath RoundedPath(RectangleF r, float radius)
