@@ -13,12 +13,13 @@ namespace SnapPin
         public static HotkeyDef Parse(string text)
         {
             HotkeyDef def = new HotkeyDef();
-            def.Text = string.IsNullOrEmpty(text) ? "F1" : text.Trim();
-            def.Key = Keys.F1;
+            def.Text = string.IsNullOrEmpty(text) ? "" : text.Trim();
+            def.Key = Keys.None;
+            def.Mods = 0;
 
-            if (string.IsNullOrEmpty(text)) return def;
+            if (string.IsNullOrEmpty(def.Text)) return def;
 
-            string[] parts = text.Split('+');
+            string[] parts = def.Text.Split('+');
             foreach (string raw in parts)
             {
                 string p = raw.Trim();
@@ -43,6 +44,10 @@ namespace SnapPin
                     case "esc":
                     case "escape":
                         def.Key = Keys.Escape;
+                        continue;
+                    case "enter":
+                    case "return":
+                        def.Key = Keys.Enter;
                         continue;
                     case "prtsc":
                     case "printscreen":
@@ -75,11 +80,32 @@ namespace SnapPin
 
             Keys k;
             if (Enum.TryParse<Keys>(up, true, out k)) return k;
-            return Keys.F1;
+            return Keys.None;
+        }
+
+        public Keys ToKeyData()
+        {
+            Keys k = Key;
+            if ((Mods & NativeMethods.MOD_CONTROL) != 0) k |= Keys.Control;
+            if ((Mods & NativeMethods.MOD_ALT) != 0) k |= Keys.Alt;
+            if ((Mods & NativeMethods.MOD_SHIFT) != 0) k |= Keys.Shift;
+            return k;
+        }
+
+        public bool Matches(Keys keyData)
+        {
+            return Key != Keys.None && ToKeyData() == keyData;
+        }
+
+        public static bool Matches(string text, Keys keyData)
+        {
+            HotkeyDef def = Parse(text);
+            return def.Matches(keyData);
         }
 
         public static string Format(Keys key, uint mods)
         {
+            if (key == Keys.None) return "";
             string s = "";
             if ((mods & NativeMethods.MOD_CONTROL) != 0) s += "Ctrl+";
             if ((mods & NativeMethods.MOD_ALT) != 0) s += "Alt+";
@@ -92,6 +118,7 @@ namespace SnapPin
         {
             switch (key)
             {
+                case Keys.None: return "";
                 case Keys.D0: return "0";
                 case Keys.D1: return "1";
                 case Keys.D2: return "2";
@@ -103,6 +130,8 @@ namespace SnapPin
                 case Keys.D8: return "8";
                 case Keys.D9: return "9";
                 case Keys.Escape: return "Esc";
+                case Keys.Enter: return "Enter";
+                case Keys.Space: return "Space";
                 default: return key.ToString().ToUpperInvariant();
             }
         }

@@ -203,6 +203,11 @@ namespace SnapPin
             return PointToScreen(new Point(b.Left, b.Bottom));
         }
 
+        private static string Hk(string key)
+        {
+            return string.IsNullOrEmpty(key) ? "未设置" : key;
+        }
+
         private static string TipFor(int index)
         {
             switch (index)
@@ -214,12 +219,12 @@ namespace SnapPin
                 case IconMosaic: return "马赛克";
                 case IconText: return "文字（点击后直接在画面上输入；底色在颜色圆点里设置）";
                 case IconEraser: return "橡皮擦";
-                case IconUndo: return "撤销  Ctrl+Z";
-                case IconRedo: return "重做  Ctrl+Y";
+                case IconUndo: return "撤销  " + Hk(AppSettings.Current.EditorUndoHotkey);
+                case IconRedo: return "重做  " + Hk(AppSettings.Current.EditorRedoHotkey);
                 case IconClose: return "关闭  Esc";
-                case IconPin: return "贴图  Ctrl+T";
-                case IconSave: return "保存  Ctrl+S";
-                case IconCopy: return "复制  Enter / Ctrl+C（右键复制为文件）";
+                case IconPin: return "贴图  " + Hk(AppSettings.Current.EditorPinHotkey);
+                case IconSave: return "保存  " + Hk(AppSettings.Current.EditorSaveHotkey);
+                case IconCopy: return "复制  Enter / " + Hk(AppSettings.Current.EditorCopyHotkey) + "（右键复制为文件）";
             }
             return "";
         }

@@ -54,6 +54,7 @@ namespace SnapPin
         private readonly ToolStrip _bar = new ToolStrip();
         private readonly List<ToolStripButton> _toolButtons = new List<ToolStripButton>();
         private readonly List<Bitmap> _undo = new List<Bitmap>();
+        private readonly List<Bitmap> _redo = new List<Bitmap>();
 
         private EditorTool _tool = EditorTool.Rect;
         private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
@@ -170,27 +171,27 @@ namespace SnapPin
             _bar.Items.Add(new ToolStripSeparator());
 
             ToolStripButton undoBtn = new ToolStripButton("撤销");
-            undoBtn.ToolTipText = "Ctrl+Z";
+            undoBtn.ToolTipText = HkText(AppSettings.Current.EditorUndoHotkey, "撤销");
             undoBtn.Click += delegate { Undo(); };
             _bar.Items.Add(undoBtn);
 
             ToolStripButton copyBtn = new ToolStripButton("复制");
-            copyBtn.ToolTipText = "Ctrl+C";
+            copyBtn.ToolTipText = HkText(AppSettings.Current.EditorCopyHotkey, "复制");
             copyBtn.Click += delegate { CopyToClipboard(); };
             _bar.Items.Add(copyBtn);
 
             ToolStripButton copyFileBtn = new ToolStripButton("复制文件");
-            copyFileBtn.ToolTipText = "Ctrl+Shift+C：复制为 PNG 文件，可粘贴到资源管理器/聊天窗口";
+            copyFileBtn.ToolTipText = HkText(AppSettings.Current.EditorCopyFileHotkey, "复制文件") + "：复制为 PNG 文件，可粘贴到资源管理器/聊天窗口";
             copyFileBtn.Click += delegate { CopyAsFile(); };
             _bar.Items.Add(copyFileBtn);
 
             ToolStripButton saveBtn = new ToolStripButton("保存");
-            saveBtn.ToolTipText = "Ctrl+S";
+            saveBtn.ToolTipText = HkText(AppSettings.Current.EditorSaveHotkey, "保存");
             saveBtn.Click += delegate { SaveToFile(); };
             _bar.Items.Add(saveBtn);
 
             ToolStripButton pinBtn = new ToolStripButton("贴图");
-            pinBtn.ToolTipText = "Ctrl+T：把当前画面贴到屏幕上";
+            pinBtn.ToolTipText = HkText(AppSettings.Current.EditorPinHotkey, "贴图") + "：把当前画面贴到屏幕上";
             pinBtn.Click += delegate { PinIt(); };
             _bar.Items.Add(pinBtn);
 
@@ -220,6 +221,11 @@ namespace SnapPin
         {
             foreach (ToolStripButton b in _toolButtons)
                 b.Checked = ((EditorTool)b.Tag) == _tool;
+        }
+
+        private static string HkText(string key, string fallback)
+        {
+            return string.IsNullOrEmpty(key) ? fallback : key;
         }
 
         private static Image MakeSwatch(Color c)
@@ -593,6 +599,9 @@ namespace SnapPin
                 _undo[0].Dispose();
                 _undo.RemoveAt(0);
             }
+
+            foreach (Bitmap b in _redo) b.Dispose();
+            _redo.Clear();
         }
 
         private void Undo()
@@ -601,8 +610,35 @@ namespace SnapPin
             Bitmap last = _undo[_undo.Count - 1];
             _undo.RemoveAt(_undo.Count - 1);
 
+            _redo.Add((Bitmap)_bmp.Clone());
+            if (_redo.Count > 12)
+            {
+                _redo[0].Dispose();
+                _redo.RemoveAt(0);
+            }
+
             Bitmap old = _bmp;
             _bmp = last;
+            if (!ReferenceEquals(old, _original)) old.Dispose();
+
+            _canvas.Invalidate();
+        }
+
+        private void Redo()
+        {
+            if (_redo.Count == 0) return;
+            Bitmap next = _redo[_redo.Count - 1];
+            _redo.RemoveAt(_redo.Count - 1);
+
+            _undo.Add((Bitmap)_bmp.Clone());
+            if (_undo.Count > 12)
+            {
+                _undo[0].Dispose();
+                _undo.RemoveAt(0);
+            }
+
+            Bitmap old = _bmp;
+            _bmp = next;
             if (!ReferenceEquals(old, _original)) old.Dispose();
 
             _canvas.Invalidate();
@@ -682,11 +718,13 @@ namespace SnapPin
         {
             base.OnKeyDown(e);
 
-            if (e.Control && e.Shift && e.KeyCode == Keys.C) { CopyAsFile(); e.Handled = true; }
-            else if (e.Control && e.KeyCode == Keys.Z) { Undo(); e.Handled = true; }
-            else if (e.Control && e.KeyCode == Keys.C) { CopyToClipboard(); e.Handled = true; }
-            else if (e.Control && e.KeyCode == Keys.S) { SaveToFile(); e.Handled = true; }
-            else if (e.Control && e.KeyCode == Keys.T) { PinIt(); e.Handled = true; }
+            AppSettings cfg = AppSettings.Current;
+            if (HotkeyDef.Matches(cfg.EditorCopyFileHotkey, e.KeyData)) { CopyAsFile(); e.Handled = true; }
+            else if (HotkeyDef.Matches(cfg.EditorUndoHotkey, e.KeyData)) { Undo(); e.Handled = true; }
+            else if (HotkeyDef.Matches(cfg.EditorRedoHotkey, e.KeyData)) { Redo(); e.Handled = true; }
+            else if (HotkeyDef.Matches(cfg.EditorCopyHotkey, e.KeyData)) { CopyToClipboard(); e.Handled = true; }
+            else if (HotkeyDef.Matches(cfg.EditorSaveHotkey, e.KeyData)) { SaveToFile(); e.Handled = true; }
+            else if (HotkeyDef.Matches(cfg.EditorPinHotkey, e.KeyData)) { PinIt(); e.Handled = true; }
             else if (e.KeyCode == Keys.Escape) { Close(); }
         }
 
@@ -696,6 +734,8 @@ namespace SnapPin
             {
                 foreach (Bitmap b in _undo) b.Dispose();
                 _undo.Clear();
+                foreach (Bitmap b in _redo) b.Dispose();
+                _redo.Clear();
                 if (!ReferenceEquals(_bmp, _original)) _bmp.Dispose();
                 _original.Dispose();
                 _textFontBase.Dispose();

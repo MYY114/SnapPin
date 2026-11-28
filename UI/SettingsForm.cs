@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>设置窗：全局热键（按键即录）、保存目录、开机启动、贴图初始透明度。</summary>
+    /// <summary>设置窗：全局热键、截图/编辑快捷键、保存目录、开机启动、贴图初始透明度。</summary>
     internal sealed class SettingsForm : Form
     {
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
@@ -17,6 +17,12 @@ namespace SnapPin
         private readonly TextBox _rulerBox = new TextBox();
         private readonly TextBox _magnifierBox = new TextBox();
         private readonly TextBox _passThroughBox = new TextBox();
+        private readonly TextBox _editorCopyBox = new TextBox();
+        private readonly TextBox _editorSaveBox = new TextBox();
+        private readonly TextBox _editorPinBox = new TextBox();
+        private readonly TextBox _editorCopyFileBox = new TextBox();
+        private readonly TextBox _editorUndoBox = new TextBox();
+        private readonly TextBox _editorRedoBox = new TextBox();
         private readonly TextBox _dirBox = new TextBox();
         private readonly CheckBox _autoStart = new CheckBox();
         private readonly CheckBox _captureCursor = new CheckBox();
@@ -29,7 +35,7 @@ namespace SnapPin
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(560, 516);
+            ClientSize = new Size(640, 740);
             Font = new Font("Microsoft YaHei", 9f);
             BackColor = Color.FromArgb(250, 250, 252);
 
@@ -39,13 +45,15 @@ namespace SnapPin
             root.Dock = DockStyle.Fill;
             root.Padding = new Padding(16, 14, 16, 14);
             root.ColumnCount = 3;
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180f));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190f));
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84f));
-            root.RowCount = 13;
-            for (int i = 0; i < 12; i++)
+            root.RowCount = 24;
+            for (int i = 0; i < 23; i++)
                 root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
+            root.AutoScroll = true;
+            root.HorizontalScroll.Enabled = false;
             Controls.Add(root);
 
             Label section = new Label();
@@ -72,6 +80,31 @@ namespace SnapPin
             tip.Margin = new Padding(0, 4, 0, 6);
             root.Controls.Add(tip, 0, row);
             root.SetColumnSpan(tip, 3);
+            row++;
+
+            Label editorSection = new Label();
+            editorSection.Text = "截图 / 编辑窗口快捷键";
+            editorSection.Font = new Font(Font, FontStyle.Bold);
+            editorSection.AutoSize = true;
+            editorSection.Margin = new Padding(0, 4, 0, 4);
+            root.Controls.Add(editorSection, 0, row);
+            root.SetColumnSpan(editorSection, 3);
+            row++;
+
+            AddHotkeyRow(root, row++, "复制到剪贴板", _editorCopyBox, cfg.EditorCopyHotkey);
+            AddHotkeyRow(root, row++, "保存到文件", _editorSaveBox, cfg.EditorSaveHotkey);
+            AddHotkeyRow(root, row++, "贴到屏幕", _editorPinBox, cfg.EditorPinHotkey);
+            AddHotkeyRow(root, row++, "复制为图片文件", _editorCopyFileBox, cfg.EditorCopyFileHotkey);
+            AddHotkeyRow(root, row++, "撤销", _editorUndoBox, cfg.EditorUndoHotkey);
+            AddHotkeyRow(root, row++, "重做", _editorRedoBox, cfg.EditorRedoHotkey);
+
+            Label editorTip = new Label();
+            editorTip.Text = "点右侧的小 × 可清除该项快捷键；留空表示禁用该快捷键。";
+            editorTip.AutoSize = true;
+            editorTip.ForeColor = Color.FromArgb(120, 120, 126);
+            editorTip.Margin = new Padding(0, 4, 0, 6);
+            root.Controls.Add(editorTip, 0, row);
+            root.SetColumnSpan(editorTip, 3);
             row++;
 
             Label dirLabel = new Label();
@@ -184,6 +217,25 @@ namespace SnapPin
 
             SetupHotkeyBox(box, value);
             table.Controls.Add(box, 1, row);
+
+            Button clear = new Button();
+            clear.Text = "×";
+            clear.Size = new Size(26, 26);
+            clear.Anchor = AnchorStyles.Left;
+            clear.Margin = new Padding(6, 3, 0, 3);
+            clear.FlatStyle = FlatStyle.Flat;
+            clear.FlatAppearance.BorderSize = 0;
+            clear.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 235, 235);
+            clear.BackColor = Color.Transparent;
+            clear.ForeColor = Color.FromArgb(150, 150, 156);
+            clear.Cursor = Cursors.Hand;
+            clear.TabStop = false;
+            clear.Click += delegate
+            {
+                box.Text = "";
+                box.Focus();
+            };
+            table.Controls.Add(clear, 2, row);
         }
 
         private void SetupHotkeyBox(TextBox box, string value)
@@ -207,6 +259,12 @@ namespace SnapPin
             TextBox box = (TextBox)sender;
             uint mods = ModifiersOf(e.Modifiers);
             Keys key = e.KeyCode;
+
+            if (key == Keys.Back)
+            {
+                box.Text = "";
+                return;
+            }
 
             if (key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu ||
                 key == Keys.LWin || key == Keys.RWin)
@@ -238,24 +296,35 @@ namespace SnapPin
 
         private void SaveAndClose()
         {
-            string[] texts = { _captureBox.Text.Trim(), _pinBox.Text.Trim(), _scrollBox.Text.Trim(),
+            string[] texts = {
+                _captureBox.Text.Trim(), _pinBox.Text.Trim(), _scrollBox.Text.Trim(),
                 _colorBox.Text.Trim(), _rulerBox.Text.Trim(), _magnifierBox.Text.Trim(),
-                _passThroughBox.Text.Trim() };
-            string[] names = { "区域截图", "贴图", "长截图", "取色", "屏幕标尺", "放大镜", "鼠标穿透" };
+                _passThroughBox.Text.Trim(),
+                _editorCopyBox.Text.Trim(), _editorSaveBox.Text.Trim(), _editorPinBox.Text.Trim(),
+                _editorCopyFileBox.Text.Trim(), _editorUndoBox.Text.Trim(), _editorRedoBox.Text.Trim()
+            };
+            string[] names = {
+                "区域截图", "贴图", "长截图", "取色", "屏幕标尺", "放大镜", "鼠标穿透",
+                "复制到剪贴板", "保存到文件", "贴到屏幕", "复制为图片文件", "撤销", "重做"
+            };
 
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < texts.Length; i++)
             {
+                if (texts[i].Length == 0) continue;
+
                 HotkeyDef def = HotkeyDef.Parse(texts[i]);
-                if (def.Key == Keys.None || !texts[i].Contains(HotkeyDef.KeyName(def.Key)))
+                if (def.Key == Keys.None)
                 {
-                    MessageBox.Show(names[i] + "热键无效，请重新录制。", "SnapPin",
+                    MessageBox.Show(names[i] + "热键无效，请重新录制，或点 × 清空。", "SnapPin",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
-                if (!seen.Add(texts[i]))
+
+                string signature = HotkeyDef.Format(def.Key, def.Mods);
+                if (!seen.Add(signature))
                 {
-                    MessageBox.Show("热键重复了：" + texts[i] + "，请换一个组合。", "SnapPin",
+                    MessageBox.Show("热键重复了：" + signature + "，请换一个组合。", "SnapPin",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -269,6 +338,12 @@ namespace SnapPin
             cfg.RulerHotkey = texts[4];
             cfg.MagnifierHotkey = texts[5];
             cfg.PassThroughHotkey = texts[6];
+            cfg.EditorCopyHotkey = texts[7];
+            cfg.EditorSaveHotkey = texts[8];
+            cfg.EditorPinHotkey = texts[9];
+            cfg.EditorCopyFileHotkey = texts[10];
+            cfg.EditorUndoHotkey = texts[11];
+            cfg.EditorRedoHotkey = texts[12];
             cfg.SaveDir = _dirBox.Text.Trim();
             cfg.AutoStart = _autoStart.Checked;
             cfg.CaptureCursor = _captureCursor.Checked;

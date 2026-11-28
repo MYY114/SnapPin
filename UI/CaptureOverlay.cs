@@ -93,6 +93,10 @@ namespace SnapPin
         private bool _penLineStarted;
         private Point _penLineAnchor;
         private Point _penLineCurrent;
+        private bool _shiftLineActive;
+        private Point _shiftLineAnchor;
+        private Point _shiftLineCurrent;
+        private bool _markerLineShiftStarted;
         private Bitmap _markerLayer;
         private readonly List<Bitmap> _editUndo = new List<Bitmap>();
         private readonly List<Bitmap> _editRedo = new List<Bitmap>();
@@ -643,31 +647,35 @@ namespace SnapPin
         {
             if (_editing && !(_textInput != null && _textInput.Focused))
             {
-                if (keyData == Keys.Escape) { Close(); return true; }
-                if (keyData == Keys.Enter) { CopyWork(); return true; }
-                if (keyData == (Keys.Control | Keys.S)) { SaveWork(); return true; }
-                if (keyData == (Keys.Control | Keys.C)) { CopyWork(); return true; }
-                if (keyData == (Keys.Control | Keys.Shift | Keys.C)) { CopyFileWork(); return true; }
-                if (keyData == (Keys.Control | Keys.T)) { PinWork(); return true; }
-                if (keyData == (Keys.Control | Keys.Z)) { UndoWork(); return true; }
-                if (keyData == (Keys.Control | Keys.Y)) { RedoWork(); return true; }
+                if (HandleEditShortcut(keyData)) return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private bool HandleEditShortcut(Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            if (keyData == Keys.Enter) { CopyWork(); return true; }
+
+            AppSettings cfg = AppSettings.Current;
+            if (HotkeyDef.Matches(cfg.EditorCopyFileHotkey, keyData)) { CopyFileWork(); return true; }
+            if (HotkeyDef.Matches(cfg.EditorCopyHotkey, keyData)) { CopyWork(); return true; }
+            if (HotkeyDef.Matches(cfg.EditorSaveHotkey, keyData)) { SaveWork(); return true; }
+            if (HotkeyDef.Matches(cfg.EditorPinHotkey, keyData)) { PinWork(); return true; }
+            if (HotkeyDef.Matches(cfg.EditorUndoHotkey, keyData)) { UndoWork(); return true; }
+            if (HotkeyDef.Matches(cfg.EditorRedoHotkey, keyData)) { RedoWork(); return true; }
+            return false;
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (e.KeyCode == Keys.ShiftKey && _drawingEdit) Invalidate();
             if (_textInput != null && _textInput.Focused) return;
 
             if (_editing)
             {
-                if (e.KeyCode == Keys.Escape) { Close(); }
-                else if (e.KeyCode == Keys.Enter) { CopyWork(); }
-                else if (e.Control && e.KeyCode == Keys.S) { SaveWork(); }
-                else if (e.Control && e.KeyCode == Keys.C) { CopyWork(); }
-                else if (e.Control && e.KeyCode == Keys.T) { PinWork(); }
-                else if (e.Control && e.KeyCode == Keys.Z) { UndoWork(); }
+                if (HandleEditShortcut(e.KeyData)) e.Handled = true;
                 return;
             }
 
@@ -680,6 +688,12 @@ namespace SnapPin
                 if (_mode == CaptureMode.Rect) EnterEditMode();
                 else Confirm();
             }
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            base.OnKeyUp(e);
+            if (e.KeyCode == Keys.ShiftKey && _drawingEdit) Invalidate();
         }
 
         private void UpdateCursor(Point p)
@@ -1407,6 +1421,7 @@ namespace SnapPin
             DrawMarkerLinePreview(g);
             DrawPenLinePreview(g);
             DrawArrowPreview(g);
+            DrawShiftLinePreview(g);
 
             if (_textInput != null)
                 DrawTextEditor(g);
@@ -1532,7 +1547,8 @@ namespace SnapPin
         private void DrawEditPreview(Graphics g)
         {
             PointF a = new PointF(_sel.Left + _p1.X, _sel.Top + _p1.Y);
-            PointF b = new PointF(_sel.Left + _p2.X, _sel.Top + _p2.Y);
+            Point cp = ConstrainShapePoint(_p1, _p2);
+            PointF b = new PointF(_sel.Left + cp.X, _sel.Top + cp.Y);
             RectangleF rect = new RectangleF(
                 Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
                 Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
@@ -1654,6 +1670,12 @@ namespace SnapPin
                 return;
             }
 
+            if (IsShiftDown() && CanShiftStraightLine(_tool))
+            {
+                BeginShiftLine(rel);
+                return;
+            }
+
             if (_tool == EditorTool.Highlight)
             {
                 if (!_markerBrushMode)
@@ -1670,6 +1692,7 @@ namespace SnapPin
                     _p2 = rel;
                     _last = rel;
                     _markerLineDragStarted = false;
+                    _markerLineShiftStarted = false;
                     _markerLineDragLast = _markerLineAnchor;
                     _drawingEdit = true;
                     Invalidate();
@@ -1735,11 +1758,28 @@ namespace SnapPin
 
             Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
 
+            if (_shiftLineActive)
+            {
+                _shiftLineCurrent = ConstrainAxisPoint(_shiftLineAnchor, rel);
+                _p2 = _shiftLineCurrent;
+                Invalidate();
+                return;
+            }
+
             if (_tool == EditorTool.Highlight && !_markerBrushMode)
             {
                 if (_markerLineActive)
                 {
                     _markerLineCurrent = rel;
+                    if (IsShiftDown() && e.Button == MouseButtons.Left)
+                    {
+                        int sdx = _markerLineCurrent.X - _markerLineAnchor.X;
+                        int sdy = _markerLineCurrent.Y - _markerLineAnchor.Y;
+                        if (sdx * sdx + sdy * sdy >= 9) _markerLineShiftStarted = true;
+                        _markerLineCurrent = ConstrainAxisPoint(_markerLineAnchor, rel);
+                        Invalidate();
+                        return;
+                    }
                     if (e.Button == MouseButtons.Left)
                     {
                         if (!_markerLineDragStarted)
@@ -1780,7 +1820,7 @@ namespace SnapPin
 
             if (_tool == EditorTool.Pen && _penLineMode)
             {
-                _penLineCurrent = rel;
+                _penLineCurrent = IsShiftDown() ? ConstrainAxisPoint(_penLineAnchor, rel) : rel;
                 if (_penLineActive) Invalidate();
                 return;
             }
@@ -1848,6 +1888,12 @@ namespace SnapPin
                 return;
             }
 
+            if (_shiftLineActive)
+            {
+                FinishShiftLine(e.Location);
+                return;
+            }
+
             if (!_drawingEdit) return;
 
             _drawingEdit = false;
@@ -1865,12 +1911,31 @@ namespace SnapPin
                 if (!_markerLineActive) return;
 
                 _markerLineCurrent = rel;
+                if (_markerLineShiftStarted)
+                {
+                    _markerLineCurrent = ConstrainAxisPoint(_markerLineAnchor, rel);
+                    int sdx = _markerLineCurrent.X - _markerLineAnchor.X;
+                    int sdy = _markerLineCurrent.Y - _markerLineAnchor.Y;
+                    if (sdx * sdx + sdy * sdy >= 4)
+                    {
+                        if (!_markerLineStarted)
+                        {
+                            PushWorkUndo();
+                            _markerLineStarted = true;
+                        }
+                        EnsureMarkerLayer();
+                        DrawMarkerLayerLine(_markerLineAnchor, _markerLineCurrent);
+                    }
+                    FinalizeMarkerLayer();
+                    ResetMarkerLineState();
+                    Invalidate();
+                    return;
+                }
                 if (_markerLineDragStarted)
                 {
-                    _markerLineDragStarted = false;
-                    _markerLineStarted = true;
-                    _markerLineAnchor = _markerLineCurrent;
-                    _markerLineDragLast = _markerLineCurrent;
+                    // 拖动结束立即收笔，不再留下新的折线锚点。
+                    FinalizeMarkerLayer();
+                    ResetMarkerLineState();
                     Invalidate();
                     return;
                 }
@@ -1895,7 +1960,7 @@ namespace SnapPin
             {
                 if (!_penLineActive) return;
 
-                _penLineCurrent = rel;
+                _penLineCurrent = IsShiftDown() ? ConstrainAxisPoint(_penLineAnchor, rel) : rel;
                 int dx = _penLineCurrent.X - _penLineAnchor.X;
                 int dy = _penLineCurrent.Y - _penLineAnchor.Y;
                 if (dx * dx + dy * dy >= 4)
@@ -1913,6 +1978,7 @@ namespace SnapPin
             }
 
             _p2 = rel;
+            Point p2 = ConstrainShapePoint(_p1, _p2);
 
             if (_tool == EditorTool.Eraser)
             {
@@ -1929,8 +1995,8 @@ namespace SnapPin
                     ApplyStroke(pen, StrokeForTool(_tool));
 
                     Rectangle rect = new Rectangle(
-                        Math.Min(_p1.X, _p2.X), Math.Min(_p1.Y, _p2.Y),
-                        Math.Abs(_p1.X - _p2.X), Math.Abs(_p1.Y - _p2.Y));
+                        Math.Min(_p1.X, p2.X), Math.Min(_p1.Y, p2.Y),
+                        Math.Abs(_p1.X - p2.X), Math.Abs(_p1.Y - p2.Y));
 
                     if (_tool == EditorTool.Rect && rect.Width > 1 && rect.Height > 1)
                     {
@@ -1951,15 +2017,15 @@ namespace SnapPin
                         }
                     }
                     else if (_tool == EditorTool.Arrow)
-                        DrawInlineArrow(g, pen, _p1, _p2, false);
+                        DrawInlineArrow(g, pen, _p1, p2, false);
                     else if (_tool == EditorTool.DoubleArrow)
-                        DrawInlineArrow(g, pen, _p1, _p2, true);
+                        DrawInlineArrow(g, pen, _p1, p2, true);
                     else if (_tool == EditorTool.ReverseArrow)
-                        DrawInlineArrow(g, pen, _p2, _p1, false);
+                        DrawInlineArrow(g, pen, p2, _p1, false);
                     else if (_tool == EditorTool.CurvedArrow)
-                        DrawInlineCurvedArrow(g, pen, _p1, _p2);
+                        DrawInlineCurvedArrow(g, pen, _p1, p2);
                     else if (_tool == EditorTool.Line)
-                        g.DrawLine(pen, _p1, _p2);
+                        g.DrawLine(pen, _p1, p2);
                 }
             }
 
@@ -2174,6 +2240,123 @@ namespace SnapPin
 
         private int HighlightWidth { get { return Math.Max(6, _width * 4); } }
 
+        private bool IsShiftDown()
+        {
+            return (ModifierKeys & Keys.Shift) == Keys.Shift;
+        }
+
+        private bool CanShiftStraightLine(EditorTool tool)
+        {
+            // 记号笔（折线/画笔两种模式）、画笔（折线/自由两种模式）和橡皮擦
+            // 都支持按住 Shift 锁定水平或垂直方向。
+            if (tool == EditorTool.Highlight) return true;
+            if (tool == EditorTool.Pen) return true;
+            return tool == EditorTool.Eraser;
+        }
+
+        private static Point ConstrainAxisPoint(Point anchor, Point p)
+        {
+            int dx = p.X - anchor.X;
+            int dy = p.Y - anchor.Y;
+            if (Math.Abs(dx) >= Math.Abs(dy))
+                return new Point(p.X, anchor.Y);
+            return new Point(anchor.X, p.Y);
+        }
+
+        private static Point ConstrainSquarePoint(Point anchor, Point p)
+        {
+            int dx = p.X - anchor.X;
+            int dy = p.Y - anchor.Y;
+            int size = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            int sx = dx < 0 ? -1 : 1;
+            int sy = dy < 0 ? -1 : 1;
+            return new Point(anchor.X + sx * size, anchor.Y + sy * size);
+        }
+
+        private Point ConstrainShapePoint(Point anchor, Point p)
+        {
+            if (!IsShiftDown()) return p;
+            if (_tool == EditorTool.Rect || _tool == EditorTool.Ellipse || _tool == EditorTool.RoundRect)
+                return ConstrainSquarePoint(anchor, p);
+            if (_tool == EditorTool.Line)
+                return ConstrainAxisPoint(anchor, p);
+            return p;
+        }
+
+        private void BeginShiftLine(Point rel)
+        {
+            PushWorkUndo();
+            _shiftLineActive = true;
+            _shiftLineAnchor = rel;
+            _shiftLineCurrent = rel;
+            _p1 = rel;
+            _p2 = rel;
+            _last = rel;
+            _drawingEdit = true;
+            if (_tool == EditorTool.Highlight) EnsureMarkerLayer();
+            Invalidate();
+        }
+
+        private void FinishShiftLine(Point client)
+        {
+            Point rel = ClampWork(new Point(client.X - _sel.Left, client.Y - _sel.Top));
+            Point end = ConstrainAxisPoint(_shiftLineAnchor, rel);
+
+            if (_tool == EditorTool.Pen)
+                DrawPen(_shiftLineAnchor, end);
+            else if (_tool == EditorTool.Eraser)
+                DrawEraserLine(_shiftLineAnchor, end);
+            else if (_tool == EditorTool.Highlight)
+            {
+                // 记号笔无论折线模式还是画笔模式，Shift 拖动都只画一条
+                // 水平/垂直高亮线，松开鼠标立即收笔，不留下新锚点。
+                EnsureMarkerLayer();
+                DrawMarkerLayerLine(_shiftLineAnchor, end);
+                FinalizeMarkerLayer();
+                ResetMarkerLineState();
+            }
+
+            _shiftLineActive = false;
+            _shiftLineAnchor = Point.Empty;
+            _shiftLineCurrent = Point.Empty;
+            _drawingEdit = false;
+            Invalidate();
+        }
+
+        private void DrawShiftLinePreview(Graphics g)
+        {
+            if (!_shiftLineActive) return;
+
+            Point a = OffsetPoint(_shiftLineAnchor, _sel.Location);
+            Point b = OffsetPoint(_shiftLineCurrent, _sel.Location);
+            int width = _tool == EditorTool.Highlight
+                ? HighlightWidth
+                : (_tool == EditorTool.Eraser ? Math.Max(7, _width * 3) : _width);
+            Color color;
+            if (_tool == EditorTool.Highlight)
+                color = Color.FromArgb(95, _ink.R, _ink.G, _ink.B);
+            else if (_tool == EditorTool.Eraser)
+                color = Color.FromArgb(150, 120, 120, 126);
+            else
+                color = Color.FromArgb(95, _ink.R, _ink.G, _ink.B);
+
+            using (Pen p = new Pen(color, width))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                if (_tool == EditorTool.Eraser) p.DashStyle = DashStyle.Dash;
+                if (a != b) g.DrawLine(p, a, b);
+            }
+
+            if (a == b)
+            {
+                int r = Math.Max(2, width / 2);
+                using (SolidBrush br = new SolidBrush(color))
+                    g.FillEllipse(br, a.X - r, a.Y - r, r * 2, r * 2);
+            }
+        }
+
         private void DrawPen(Point a, Point b)
         {
             using (Graphics g = Graphics.FromImage(_work))
@@ -2281,9 +2464,17 @@ namespace SnapPin
             _markerLineActive = false;
             _markerLineStarted = false;
             _markerLineDragStarted = false;
+            _markerLineShiftStarted = false;
             _markerLineAnchor = Point.Empty;
             _markerLineCurrent = Point.Empty;
             _markerLineDragLast = Point.Empty;
+        }
+
+        private void ResetShiftLineState()
+        {
+            _shiftLineActive = false;
+            _shiftLineAnchor = Point.Empty;
+            _shiftLineCurrent = Point.Empty;
         }
 
         private void ResetPenLineState()
@@ -2299,6 +2490,7 @@ namespace SnapPin
             FinalizeMarkerLayer();
             ResetMarkerLineState();
             ResetPenLineState();
+            ResetShiftLineState();
             if (_curveAdjusting)
                 CommitCurvePreview();
             else
@@ -2318,6 +2510,11 @@ namespace SnapPin
             if (_penLineActive)
             {
                 ResetPenLineState();
+                ended = true;
+            }
+            if (_shiftLineActive)
+            {
+                ResetShiftLineState();
                 ended = true;
             }
             if (ended)

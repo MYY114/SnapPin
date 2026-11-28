@@ -133,14 +133,19 @@ namespace SnapPin
             AppSettings cfg = AppSettings.Current;
             if (_hotkeyItems.Count == 7)
             {
-                _hotkeyItems[0].Text = "区域截图    " + cfg.CaptureHotkey;
-                _hotkeyItems[1].Text = "滚动长截图    " + cfg.ScrollHotkey;
-                _hotkeyItems[2].Text = "贴图（剪贴板图片）    " + cfg.PinHotkey;
-                _hotkeyItems[3].Text = "切换贴图鼠标穿透    " + cfg.PassThroughHotkey;
-                _hotkeyItems[4].Text = "取色器    " + cfg.ColorHotkey;
-                _hotkeyItems[5].Text = "屏幕标尺    " + cfg.RulerHotkey;
-                _hotkeyItems[6].Text = "放大镜    " + cfg.MagnifierHotkey;
+                _hotkeyItems[0].Text = "区域截图    " + DisplayHotkey(cfg.CaptureHotkey);
+                _hotkeyItems[1].Text = "滚动长截图    " + DisplayHotkey(cfg.ScrollHotkey);
+                _hotkeyItems[2].Text = "贴图（剪贴板图片）    " + DisplayHotkey(cfg.PinHotkey);
+                _hotkeyItems[3].Text = "切换贴图鼠标穿透    " + DisplayHotkey(cfg.PassThroughHotkey);
+                _hotkeyItems[4].Text = "取色器    " + DisplayHotkey(cfg.ColorHotkey);
+                _hotkeyItems[5].Text = "屏幕标尺    " + DisplayHotkey(cfg.RulerHotkey);
+                _hotkeyItems[6].Text = "放大镜    " + DisplayHotkey(cfg.MagnifierHotkey);
             }
+        }
+
+        private static string DisplayHotkey(string text)
+        {
+            return string.IsNullOrEmpty(text) ? "未设置" : text;
         }
 
         private void RegisterAll()
@@ -168,13 +173,13 @@ namespace SnapPin
             HotkeyDef magnifier = HotkeyDef.Parse(cfg.MagnifierHotkey);
             HotkeyDef passThrough = HotkeyDef.Parse(cfg.PassThroughHotkey);
 
-            if (!cap.Register(Handle, IdCapture)) failed.Add("区域截图 " + cfg.CaptureHotkey);
-            if (!pin.Register(Handle, IdPin)) failed.Add("贴图 " + cfg.PinHotkey);
-            if (!scroll.Register(Handle, IdScroll)) failed.Add("长截图 " + cfg.ScrollHotkey);
-            if (!color.Register(Handle, IdColor)) failed.Add("取色 " + cfg.ColorHotkey);
-            if (!ruler.Register(Handle, IdRuler)) failed.Add("屏幕标尺 " + cfg.RulerHotkey);
-            if (!magnifier.Register(Handle, IdMagnifier)) failed.Add("放大镜 " + cfg.MagnifierHotkey);
-            if (!passThrough.Register(Handle, IdPassThrough)) failed.Add("鼠标穿透 " + cfg.PassThroughHotkey);
+            if (cap.Key != Keys.None && !cap.Register(Handle, IdCapture)) failed.Add("区域截图 " + cfg.CaptureHotkey);
+            if (pin.Key != Keys.None && !pin.Register(Handle, IdPin)) failed.Add("贴图 " + cfg.PinHotkey);
+            if (scroll.Key != Keys.None && !scroll.Register(Handle, IdScroll)) failed.Add("长截图 " + cfg.ScrollHotkey);
+            if (color.Key != Keys.None && !color.Register(Handle, IdColor)) failed.Add("取色 " + cfg.ColorHotkey);
+            if (ruler.Key != Keys.None && !ruler.Register(Handle, IdRuler)) failed.Add("屏幕标尺 " + cfg.RulerHotkey);
+            if (magnifier.Key != Keys.None && !magnifier.Register(Handle, IdMagnifier)) failed.Add("放大镜 " + cfg.MagnifierHotkey);
+            if (passThrough.Key != Keys.None && !passThrough.Register(Handle, IdPassThrough)) failed.Add("鼠标穿透 " + cfg.PassThroughHotkey);
 
             _registered = true;
             RefreshMenuText();
