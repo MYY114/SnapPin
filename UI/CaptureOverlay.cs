@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
@@ -52,6 +53,9 @@ namespace SnapPin
         private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
         private int _width = 3;
         private bool _dash;
+        private bool _arrowDash;
+        private bool _markerDash;
+        private bool _penDash;
         private bool _shapeFill;
         private bool _textFill;
         private bool _textBold;
@@ -73,6 +77,11 @@ namespace SnapPin
         private bool _markerLineStarted;
         private Point _markerLineAnchor;
         private Point _markerLineCurrent;
+        private bool _penLineMode;
+        private bool _penLineActive;
+        private bool _penLineStarted;
+        private Point _penLineAnchor;
+        private Point _penLineCurrent;
         private Bitmap _markerLayer;
         private readonly List<Bitmap> _editUndo = new List<Bitmap>();
         private readonly List<Bitmap> _editRedo = new List<Bitmap>();
@@ -740,6 +749,7 @@ namespace SnapPin
             if (_base != null) _base.Dispose();
             DisposeMarkerLayer();
             ResetMarkerLineState();
+            ResetPenLineState();
             _work = _screen.Clone(r, PixelFormat.Format32bppArgb);
             _base = _screen.Clone(r, PixelFormat.Format32bppArgb);
             _sel = r;
@@ -770,6 +780,7 @@ namespace SnapPin
             _drawingEdit = false;
             DisposeMarkerLayer();
             ResetMarkerLineState();
+            ResetPenLineState();
             if (_toolbar != null) _toolbar.Visible = false;
             if (_optionsBar != null) _optionsBar.Visible = false;
             if (_work != null)
@@ -843,7 +854,7 @@ namespace SnapPin
             };
             options.DashToggled += delegate(bool dash)
             {
-                _dash = dash;
+                SetDash(dash);
                 UpdateOptionsBarState();
                 Invalidate();
             };
@@ -881,6 +892,13 @@ namespace SnapPin
             {
                 EndMarkerInteraction();
                 _markerBrushMode = brush;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.PenLineToggled += delegate(bool line)
+            {
+                EndMarkerInteraction();
+                _penLineMode = line;
                 UpdateOptionsBarState();
                 Invalidate();
             };
@@ -1011,6 +1029,22 @@ namespace SnapPin
             }
         }
 
+        private bool DashForTool(EditorTool tool)
+        {
+            if (tool == EditorTool.Highlight) return _markerDash;
+            if (tool == EditorTool.Pen) return _penDash;
+            if (tool == EditorTool.Arrow || tool == EditorTool.DoubleArrow) return _arrowDash;
+            return _dash;
+        }
+
+        private void SetDash(bool value)
+        {
+            if (_tool == EditorTool.Highlight) _markerDash = value;
+            else if (_tool == EditorTool.Pen) _penDash = value;
+            else if (_tool == EditorTool.Arrow || _tool == EditorTool.DoubleArrow) _arrowDash = value;
+            else _dash = value;
+        }
+
         private void ShowOptionsForTool()
         {
             if (_optionsBar == null) return;
@@ -1038,12 +1072,13 @@ namespace SnapPin
             _optionsBar.ArrowTool = _arrowTool;
             _optionsBar.Ink = _ink;
             _optionsBar.StrokeWidth = _width;
-            _optionsBar.Dash = _dash;
+            _optionsBar.Dash = DashForTool(_tool);
             _optionsBar.ShapeFill = _shapeFill;
             _optionsBar.Bold = _textBold;
             _optionsBar.Italic = _textItalic;
             _optionsBar.TextFill = _textFill;
             _optionsBar.MarkerBrushMode = _markerBrushMode;
+            _optionsBar.PenLineMode = _penLineMode;
             _optionsBar.FontFamilyName = _fontFamily;
             _optionsBar.FontSize = _fontSize;
         }
@@ -1127,8 +1162,13 @@ namespace SnapPin
 
             ToolStripMenuItem dashItem = new ToolStripMenuItem("虚线描边");
             dashItem.CheckOnClick = true;
-            dashItem.Checked = _dash;
-            dashItem.CheckedChanged += delegate { _dash = dashItem.Checked; };
+            dashItem.Checked = DashForTool(_tool);
+            dashItem.CheckedChanged += delegate
+            {
+                SetDash(dashItem.Checked);
+                UpdateOptionsBarState();
+                Invalidate();
+            };
             menu.Items.Add(dashItem);
 
             ToolStripMenuItem fillItem = new ToolStripMenuItem("文字底色");
@@ -1287,6 +1327,7 @@ namespace SnapPin
             }
 
             DrawMarkerLinePreview(g);
+            DrawPenLinePreview(g);
 
             if (_textInput != null)
                 DrawTextEditor(g);
@@ -1401,7 +1442,7 @@ namespace SnapPin
 
             using (Pen p = new Pen(_ink, _width))
             {
-                if (_dash) p.DashStyle = DashStyle.Dash;
+                if (DashForTool(_tool)) p.DashStyle = DashStyle.Dash;
                 using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, _ink)))
                 {
                     if (_tool == EditorTool.Rect)
@@ -1435,7 +1476,13 @@ namespace SnapPin
 
             if (e.Button == MouseButtons.Right)
             {
-                Close();
+                if (TryEndActiveLine())
+                    return;
+                if (!HasWorkChanges())
+                {
+                    ExitEditMode();
+                }
+                // 已有标注时右键不做破坏性退出；按 Esc 或工具条关闭按钮退出。
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
@@ -1511,6 +1558,24 @@ namespace SnapPin
                 return;
             }
 
+            if (_tool == EditorTool.Pen && _penLineMode)
+            {
+                // 折线模式：第一次单击落锚点，之后每次单击/拖动都从锚点连线。
+                if (!_penLineActive)
+                {
+                    _penLineActive = true;
+                    _penLineStarted = false;
+                    _penLineAnchor = rel;
+                }
+                _penLineCurrent = rel;
+                _p1 = _penLineAnchor;
+                _p2 = rel;
+                _last = rel;
+                _drawingEdit = true;
+                Invalidate();
+                return;
+            }
+
             PushWorkUndo();
             _drawingEdit = true;
             _p1 = rel;
@@ -1545,6 +1610,13 @@ namespace SnapPin
             {
                 _markerLineCurrent = rel;
                 if (_markerLineActive) Invalidate();
+                return;
+            }
+
+            if (_tool == EditorTool.Pen && _penLineMode)
+            {
+                _penLineCurrent = rel;
+                if (_penLineActive) Invalidate();
                 return;
             }
 
@@ -1624,6 +1696,27 @@ namespace SnapPin
                 return;
             }
 
+            if (_tool == EditorTool.Pen && _penLineMode)
+            {
+                if (!_penLineActive) return;
+
+                _penLineCurrent = rel;
+                int dx = _penLineCurrent.X - _penLineAnchor.X;
+                int dy = _penLineCurrent.Y - _penLineAnchor.Y;
+                if (dx * dx + dy * dy >= 4)
+                {
+                    if (!_penLineStarted)
+                    {
+                        PushWorkUndo();
+                        _penLineStarted = true;
+                    }
+                    DrawPen(_penLineAnchor, _penLineCurrent);
+                    _penLineAnchor = _penLineCurrent;
+                }
+                Invalidate();
+                return;
+            }
+
             _p2 = rel;
 
             if (_tool == EditorTool.Eraser)
@@ -1638,7 +1731,7 @@ namespace SnapPin
                 using (Pen pen = new Pen(_ink, _width))
                 using (SolidBrush fill = new SolidBrush(Color.FromArgb(110, _ink)))
                 {
-                    if (_dash) pen.DashStyle = DashStyle.Dash;
+                    if (DashForTool(_tool)) pen.DashStyle = DashStyle.Dash;
 
                     Rectangle rect = new Rectangle(
                         Math.Min(_p1.X, _p2.X), Math.Min(_p1.Y, _p2.Y),
@@ -1869,6 +1962,7 @@ namespace SnapPin
                     p.StartCap = LineCap.Round;
                     p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
+                    if (_penDash) p.DashStyle = DashStyle.Dash;
                     if (a == b)
                     {
                         float r = _width / 2f;
@@ -1915,6 +2009,7 @@ namespace SnapPin
                     p.StartCap = LineCap.Round;
                     p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
+                    if (_markerDash) p.DashStyle = DashStyle.Dash;
                     if (a == b)
                     {
                         float r = HighlightWidth / 2f;
@@ -1967,10 +2062,42 @@ namespace SnapPin
             _markerLineCurrent = Point.Empty;
         }
 
+        private void ResetPenLineState()
+        {
+            _penLineActive = false;
+            _penLineStarted = false;
+            _penLineAnchor = Point.Empty;
+            _penLineCurrent = Point.Empty;
+        }
+
         private void EndMarkerInteraction()
         {
             FinalizeMarkerLayer();
             ResetMarkerLineState();
+            ResetPenLineState();
+            _drawingEdit = false;
+        }
+
+        private bool TryEndActiveLine()
+        {
+            bool ended = false;
+            if (_markerLineActive)
+            {
+                FinalizeMarkerLayer();
+                ResetMarkerLineState();
+                ended = true;
+            }
+            if (_penLineActive)
+            {
+                ResetPenLineState();
+                ended = true;
+            }
+            if (ended)
+            {
+                _drawingEdit = false;
+                Invalidate();
+            }
+            return ended;
         }
 
         private void DrawMarkerLinePreview(Graphics g)
@@ -1985,10 +2112,34 @@ namespace SnapPin
                 p.StartCap = LineCap.Round;
                 p.EndCap = LineCap.Round;
                 p.LineJoin = LineJoin.Round;
+                if (_markerDash) p.DashStyle = DashStyle.Dash;
                 if (a != b) g.DrawLine(p, a, b);
             }
 
             // 当前锚点：白圈 + 墨色点，明确提示下一次点击会从这里连线。
+            int r = 5;
+            using (SolidBrush br = new SolidBrush(Color.FromArgb(235, _ink)))
+                g.FillEllipse(br, a.X - 3, a.Y - 3, 6, 6);
+            using (Pen ring = new Pen(Color.White, 1.5f))
+                g.DrawEllipse(ring, a.X - r, a.Y - r, r * 2, r * 2);
+        }
+
+        private void DrawPenLinePreview(Graphics g)
+        {
+            if (_tool != EditorTool.Pen || !_penLineMode || !_penLineActive) return;
+
+            Point a = OffsetPoint(_penLineAnchor, _sel.Location);
+            Point b = OffsetPoint(_penLineCurrent, _sel.Location);
+            Color c = Color.FromArgb(95, _ink.R, _ink.G, _ink.B);
+            using (Pen p = new Pen(c, _width))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                if (_penDash) p.DashStyle = DashStyle.Dash;
+                if (a != b) g.DrawLine(p, a, b);
+            }
+
             int r = 5;
             using (SolidBrush br = new SolidBrush(Color.FromArgb(235, _ink)))
                 g.FillEllipse(br, a.X - 3, a.Y - 3, 6, 6);
@@ -2223,9 +2374,45 @@ namespace SnapPin
             _editRedo.Clear();
         }
 
+        private bool HasWorkChanges()
+        {
+            if (_work == null || _base == null) return false;
+            if (_work.Width != _base.Width || _work.Height != _base.Height) return true;
+
+            Rectangle rect = new Rectangle(0, 0, _work.Width, _work.Height);
+            BitmapData workData = null;
+            BitmapData baseData = null;
+            try
+            {
+                workData = _work.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                baseData = _base.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                int stride = workData.Stride;
+                if (stride != baseData.Stride) return true;
+
+                byte[] workRow = new byte[stride];
+                byte[] baseRow = new byte[stride];
+                for (int y = 0; y < _work.Height; y++)
+                {
+                    Marshal.Copy(IntPtr.Add(workData.Scan0, y * stride), workRow, 0, stride);
+                    Marshal.Copy(IntPtr.Add(baseData.Scan0, y * stride), baseRow, 0, stride);
+                    for (int i = 0; i < stride; i++)
+                    {
+                        if (workRow[i] != baseRow[i]) return true;
+                    }
+                }
+                return false;
+            }
+            finally
+            {
+                if (workData != null) _work.UnlockBits(workData);
+                if (baseData != null) _base.UnlockBits(baseData);
+            }
+        }
+
         private void UndoWork()
         {
-            bool pendingLine = _markerLineActive && _markerLayer == null;
+            bool pendingLine = (_markerLineActive && _markerLayer == null) ||
+                               (_penLineActive && !_penLineStarted);
             EndMarkerInteraction();
             if (pendingLine)
             {
@@ -2248,7 +2435,8 @@ namespace SnapPin
 
         private void RedoWork()
         {
-            bool pendingLine = _markerLineActive && _markerLayer == null;
+            bool pendingLine = (_markerLineActive && _markerLayer == null) ||
+                               (_penLineActive && !_penLineStarted);
             EndMarkerInteraction();
             if (pendingLine)
             {
