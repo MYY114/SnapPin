@@ -4,7 +4,7 @@
 ; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "1.8.1"
+#define AppVersion "1.8.2"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 
@@ -23,7 +23,7 @@ DisableProgramGroupPage=yes
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
-OutputBaseFilename=SnapPin-Setup-{#AppVersion}
+OutputBaseFilename=SnapPin-Setup-{#AppVersion}-Compatible
 SetupIconFile=..\Assets\app.ico
 UninstallDisplayIcon={app}\SnapPin.exe
 Compression=lzma2/max
@@ -52,6 +52,7 @@ Source: "..\bin\Release\net48\SnapPin.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Assets\app.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
+Source: "runtime\ndp48-x86-x64-allos-enu.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: not IsDotNet48Installed
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\SnapPin.exe"; WorkingDir: "{app}"
@@ -59,7 +60,8 @@ Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\SnapPin.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\SnapPin.exe"; Description: "运行 {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{tmp}\ndp48-x86-x64-allos-enu.exe"; Parameters: "/q /norestart"; StatusMsg: "正在安装 .NET Framework 4.8 运行环境，请稍候…"; Flags: waituntilterminated; Check: not IsDotNet48Installed
+Filename: "{app}\SnapPin.exe"; Description: "运行 {#AppName}"; Flags: nowait postinstall skipifsilent; Check: IsDotNet48Installed
 
 [Code]
 function IsDotNet48Installed: Boolean;
@@ -77,10 +79,6 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  Result := IsDotNet48Installed;
-  if not Result then
-    MsgBox('SnapPin 需要 Microsoft .NET Framework 4.8 或更高版本。' + #13#10 +
-      '请先安装 .NET Framework 4.8，然后再运行安装程序。',
-      mbError, MB_OK);
+  Result := True;
 end;
 

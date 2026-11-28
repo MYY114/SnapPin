@@ -165,6 +165,9 @@ namespace SnapPin
             public bool Locked;
             public float Angle;
             public LayerGroup Group;
+            public EditorTool Tool;
+            public Color InkColor = Color.Empty;
+            public Color ForegroundColor = Color.Empty;
         }
 
         private sealed class LayerGroup
@@ -191,6 +194,9 @@ namespace SnapPin
             public bool Visible;
             public bool Locked;
             public float Angle;
+            public EditorTool Tool;
+            public Color InkColor;
+            public Color ForegroundColor;
         }
 
         private sealed class GroupSnapshot
@@ -1793,11 +1799,91 @@ namespace SnapPin
                 return;
             }
 
+            // 有选中的标注控件时，直接把该控件改成吸到的颜色；否则只更新当前工具颜色。
+            RecolorSelectedLayer(c);
             _ink = c;
             _inkByTool[_eyedropperTargetTool] = c;
             _inkTool = _eyedropperTargetTool;
 
             ExitEyedropper();
+        }
+
+        /// <summary>把选中标注层里原本属于该控件主色的像素替换成新颜色，保留文字/序号的反差前景。</summary>
+        private bool RecolorSelectedLayer(Color c)
+        {
+            AnnotLayer layer = _selectedLayer;
+            if (layer == null || layer.Content == null ||
+                IsLayerLocked(layer) || layer.InkColor.IsEmpty)
+                return false;
+
+            PushLayerUndo();
+            Bitmap next = (Bitmap)layer.Content.Clone();
+            Color foreground = Color.Empty;
+            if (!layer.ForegroundColor.IsEmpty)
+                foreground = Luminance(c) > 0.55 ? Color.Black : Color.White;
+
+            int tolerance = (layer.Tool == EditorTool.Text || layer.Tool == EditorTool.Number) ? 110 : 200;
+            int toleranceSq = tolerance * tolerance;
+            Rectangle area = new Rectangle(0, 0, next.Width, next.Height);
+            BitmapData data = null;
+            try
+            {
+                data = next.LockBits(area, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                int stride = data.Stride;
+                byte[] bytes = new byte[stride * next.Height];
+                Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+
+                for (int y = 0; y < next.Height; y++)
+                {
+                    int row = y * stride;
+                    for (int x = 0; x < next.Width; x++)
+                    {
+                        int i = row + x * 4;
+                        if (bytes[i + 3] == 0) continue;
+
+                        Color pixel = Color.FromArgb(bytes[i + 3], bytes[i + 2], bytes[i + 1], bytes[i]);
+                        if (ColorDistanceSq(pixel, layer.InkColor) <= toleranceSq)
+                        {
+                            bytes[i] = (byte)c.B;
+                            bytes[i + 1] = (byte)c.G;
+                            bytes[i + 2] = (byte)c.R;
+                        }
+                        else if (!foreground.IsEmpty && !layer.ForegroundColor.IsEmpty &&
+                                 ColorDistanceSq(pixel, layer.ForegroundColor) <= toleranceSq)
+                        {
+                            bytes[i] = (byte)foreground.B;
+                            bytes[i + 1] = (byte)foreground.G;
+                            bytes[i + 2] = (byte)foreground.R;
+                        }
+                    }
+                }
+                Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+            }
+            finally
+            {
+                if (data != null) next.UnlockBits(data);
+            }
+
+            layer.Content = next;
+            layer.InkColor = c;
+            if (!foreground.IsEmpty) layer.ForegroundColor = foreground;
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+            return true;
+        }
+
+        private static double Luminance(Color c)
+        {
+            return (c.R * 0.299 + c.G * 0.587 + c.B * 0.114) / 255.0;
+        }
+
+        private static int ColorDistanceSq(Color a, Color b)
+        {
+            int dr = a.R - b.R;
+            int dg = a.G - b.G;
+            int db = a.B - b.B;
+            return dr * dr + dg * dg + db * db;
         }
 
         private void DrawHoverInfo(Graphics g)
@@ -3513,6 +3599,9 @@ namespace SnapPin
                     s.Visible = layer.Visible;
                     s.Locked = layer.Locked;
                     s.Angle = layer.Angle;
+                    s.Tool = layer.Tool;
+                    s.InkColor = layer.InkColor;
+                    s.ForegroundColor = layer.ForegroundColor;
                     gs.Layers.Add(s);
                 }
                 list.Add(gs);
@@ -3550,6 +3639,9 @@ namespace SnapPin
                             layer.Visible = s.Visible;
                             layer.Locked = s.Locked;
                             layer.Angle = s.Angle;
+                            layer.Tool = s.Tool;
+                            layer.InkColor = s.InkColor;
+                            layer.ForegroundColor = s.ForegroundColor;
                             layer.Group = group;
                             group.Layers.Add(layer);
                         }
@@ -3798,6 +3890,12 @@ namespace SnapPin
                 layer.Content = content;
                 layer.Bounds = bounds;
                 layer.Angle = 0f;
+                layer.Tool = tool;
+                layer.InkColor = _ink;
+                if (tool == EditorTool.Number)
+                    layer.ForegroundColor = Color.White;
+                else if (tool == EditorTool.Text && _textFill)
+                    layer.ForegroundColor = Luminance(_ink) > 0.55 ? Color.Black : Color.White;
                 LayerGroup group = EnsureActiveGroup();
                 layer.Group = group;
                 group.Layers.Add(layer);
@@ -4047,8 +4145,19 @@ namespace SnapPin
 
             if (_layerPanelButton != null && _layerPanelButton.Visible)
             {
-                int bx = Math.Max(8, Math.Min(x, ClientSize.Width - _layerPanelButton.Width - 8));
-                int by = Math.Max(8, Math.Min(y, ClientSize.Height - _layerPanelButton.Height - 8));
+                int bw = _layerPanelButton.Width;
+                int bh = _layerPanelButton.Height;
+                int bx;
+                if (_sel.Right + 4 + bw <= ClientSize.Width - 4)
+                    bx = _sel.Right + 4;
+                else if (_sel.Left - 4 - bw >= 4)
+                    bx = _sel.Left - 4 - bw;
+                else
+                    bx = Math.Max(4, _sel.Right - bw - 4);
+
+                int by = _sel.Top;
+                if (by + bh > ClientSize.Height - 4) by = ClientSize.Height - bh - 4;
+                if (by < 4) by = 4;
                 _layerPanelButton.Location = new Point(bx, by);
             }
         }
@@ -4097,6 +4206,9 @@ namespace SnapPin
             copy.Visible = _selectedLayer.Visible;
             copy.Locked = _selectedLayer.Locked;
             copy.Angle = _selectedLayer.Angle;
+            copy.Tool = _selectedLayer.Tool;
+            copy.InkColor = _selectedLayer.InkColor;
+            copy.ForegroundColor = _selectedLayer.ForegroundColor;
             LayerGroup group = _selectedLayer.Group ?? EnsureActiveGroup();
             copy.Group = group;
             int index = group.Layers.IndexOf(_selectedLayer);
@@ -4131,6 +4243,9 @@ namespace SnapPin
                 child.Visible = layer.Visible;
                 child.Locked = layer.Locked;
                 child.Angle = layer.Angle;
+                child.Tool = layer.Tool;
+                child.InkColor = layer.InkColor;
+                child.ForegroundColor = layer.ForegroundColor;
                 child.Group = copy;
                 copy.Layers.Add(child);
             }

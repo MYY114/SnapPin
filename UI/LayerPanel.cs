@@ -632,10 +632,9 @@ namespace SnapPin
         }
     }
 
-    /// <summary>图层窗口收起后显示的“图层”小按钮，点击重新展开面板。</summary>
+    /// <summary>图层窗口收起后显示的图标按钮，点击重新展开面板。</summary>
     internal sealed class LayerPanelToggleButton : Button
     {
-        private readonly Font _font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
         private bool _hover;
 
         public LayerPanelToggleButton()
@@ -647,8 +646,9 @@ namespace SnapPin
             BackColor = Color.FromArgb(250, 250, 251);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
-            Text = "图层";
-            Size = new Size(62, 28);
+            Text = "";
+            AccessibleName = "显示图层面板";
+            Size = new Size(30, 30);
             Cursor = Cursors.Hand;
             TabStop = false;
         }
@@ -658,7 +658,7 @@ namespace SnapPin
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle box = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (GraphicsPath path = RoundedPath(box, 5f))
+            using (GraphicsPath path = RoundedPath(box, 6f))
             using (SolidBrush fill = new SolidBrush(_hover
                 ? Color.FromArgb(226, 239, 255) : Color.FromArgb(250, 250, 251)))
             using (Pen edge = new Pen(Color.FromArgb(205, 216, 230), 1f))
@@ -667,17 +667,16 @@ namespace SnapPin
                 g.DrawPath(edge, path);
             }
 
+            int left = (Width - 18) / 2;
+            int top = (Height - 16) / 2;
+            using (SolidBrush plate = new SolidBrush(Color.FromArgb(232, 244, 255)))
+                g.FillRectangle(plate, left + 5, top + 3, 12, 8);
             using (Pen p = new Pen(Color.FromArgb(70, 100, 135), 1.2f))
             {
-                g.DrawRectangle(p, 9, 8, 11, 9);
-                g.DrawRectangle(p, 12, 5, 11, 9);
-                g.DrawLine(p, 9, 17, 20, 17);
+                g.DrawRectangle(p, left + 2, top + 6, 12, 8);
+                g.DrawRectangle(p, left + 5, top + 3, 12, 8);
+                g.DrawLine(p, left + 2, top + 15, left + 14, top + 15);
             }
-
-            TextRenderer.DrawText(g, "图层", _font,
-                new Rectangle(28, 0, Width - 30, Height),
-                Color.FromArgb(43, 45, 49),
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -696,7 +695,6 @@ namespace SnapPin
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _font.Dispose();
             base.Dispose(disposing);
         }
 

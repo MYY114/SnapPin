@@ -6,3 +6,4 @@ obj/
 build_out.txt
 dist/
 installer/Output/
+installer/runtime/
