@@ -61,6 +61,9 @@ namespace SnapPin
         private EditorTool _eyedropperReturnTool = EditorTool.Mouse;
         private EditorTool _eyedropperTargetTool = EditorTool.Rect;
         private ColorPickerForm _colorPicker;
+        private IntPtr _editorKeyHook;
+        private NativeMethods.LowLevelKeyboardProc _editorKeyHookProc;
+        private bool _editorKeyHookHeld;
         internal static CaptureOverlay Active;
         private bool _shapeFill;
         private bool _textFill;
@@ -127,6 +130,7 @@ namespace SnapPin
         private float _layerRotatePointerStart;
         private PointF _layerRotateCenter;
         private LayerPanel _layerPanel;
+        private LayerPanelToggleButton _layerPanelButton;
         private readonly List<LayerRowTarget> _layerRowTargets = new List<LayerRowTarget>();
         private EditorToolbar _toolbar;
         private EditorOptionsBar _optionsBar;
@@ -705,6 +709,11 @@ namespace SnapPin
             if (keyData == Keys.Enter) { CopyWork(); return true; }
 
             AppSettings cfg = AppSettings.Current;
+            if (HotkeyDef.Matches(cfg.EditorEyedropperHotkey, keyData))
+            {
+                ToggleEyedropperShortcut();
+                return true;
+            }
             if (HotkeyDef.Matches(cfg.EditorCopyFileHotkey, keyData)) { CopyFileWork(); return true; }
             if (HotkeyDef.Matches(cfg.EditorCopyHotkey, keyData)) { CopyWork(); return true; }
             if (HotkeyDef.Matches(cfg.EditorSaveHotkey, keyData)) { SaveWork(); return true; }
@@ -882,16 +891,19 @@ namespace SnapPin
             if (_layerPanel != null)
             {
                 _layerPanel.Visible = true;
+                if (_layerPanelButton != null) _layerPanelButton.Visible = false;
                 RefreshLayerPanel();
                 _layerPanel.BringToFront();
             }
             Cursor = Cursors.Cross;
+            InstallEditorHotkeyHook();
             Invalidate();
         }
 
         private void ExitEditMode()
         {
             RemoveTextInput(false);
+            UninstallEditorHotkeyHook();
             _editing = false;
             _drawingEdit = false;
             _layerDragging = false;
@@ -909,6 +921,7 @@ namespace SnapPin
             if (_toolbar != null) _toolbar.Visible = false;
             if (_optionsBar != null) _optionsBar.Visible = false;
             if (_layerPanel != null) _layerPanel.Visible = false;
+            if (_layerPanelButton != null) _layerPanelButton.Visible = false;
             ClearLayers();
             if (_work != null)
             {
@@ -1067,6 +1080,149 @@ namespace SnapPin
             Invalidate();
         }
 
+        private void EnterEyedropper()
+        {
+            if (_tool == EditorTool.Eyedropper) return;
+            _eyedropperReturnTool = _tool;
+            _eyedropperTargetTool = ToolUsesInk(_tool)
+                ? _tool
+                : (ToolUsesInk(_inkTool) ? _inkTool : _shapeTool);
+            _tool = EditorTool.Eyedropper;
+            _cursor = new Point(-1, -1);
+            Cursor = Cursors.Cross;
+            ShowOptionsForTool();
+            UpdateToolButtons();
+            Invalidate();
+        }
+
+        private void ExitEyedropper()
+        {
+            EditorTool back = _eyedropperReturnTool;
+            _tool = back == EditorTool.Eyedropper ? EditorTool.Mouse : back;
+            _cursor = new Point(-1, -1);
+            if (_tool == EditorTool.Mouse)
+            {
+                if (_optionsBar != null) _optionsBar.Visible = false;
+                Cursor = Cursors.Default;
+            }
+            else
+            {
+                Cursor = Cursors.Cross;
+                ShowOptionsForTool();
+            }
+            UpdateToolButtons();
+            Invalidate();
+        }
+
+        private void ToggleEyedropperShortcut()
+        {
+            if (_tool == EditorTool.Eyedropper) ExitEyedropper();
+            else EnterEyedropper();
+        }
+
+        private void InstallEditorHotkeyHook()
+        {
+            if (_editorKeyHook != IntPtr.Zero) return;
+            _editorKeyHookProc = EditorKeyboardHook;
+            _editorKeyHook = NativeMethods.SetWindowsHookEx(
+                NativeMethods.WH_KEYBOARD_LL, _editorKeyHookProc,
+                NativeMethods.GetModuleHandle(null), 0);
+        }
+
+        private void UninstallEditorHotkeyHook()
+        {
+            if (_editorKeyHook != IntPtr.Zero)
+            {
+                NativeMethods.UnhookWindowsHookEx(_editorKeyHook);
+                _editorKeyHook = IntPtr.Zero;
+            }
+            _editorKeyHookProc = null;
+            _editorKeyHookHeld = false;
+        }
+
+        /// <summary>
+        /// 低级键盘钩子专门兜住单键吸管快捷键，避免搜狗等输入法把 V 当作输入前缀吃掉。
+        /// 只在截图编辑窗口位于前台、且没有文字输入框获得焦点时拦截。
+        /// </summary>
+        private IntPtr EditorKeyboardHook(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && _editing)
+                {
+                    NativeMethods.KBDLLHOOKSTRUCT data =
+                        (NativeMethods.KBDLLHOOKSTRUCT)Marshal.PtrToStructure(
+                            lParam, typeof(NativeMethods.KBDLLHOOKSTRUCT));
+                    int msg = wParam.ToInt32();
+                    HotkeyDef def = HotkeyDef.Parse(AppSettings.Current.EditorEyedropperHotkey);
+
+                    bool down = msg == NativeMethods.WM_KEYDOWN || msg == NativeMethods.WM_SYSKEYDOWN;
+                    bool up = msg == NativeMethods.WM_KEYUP || msg == NativeMethods.WM_SYSKEYUP;
+                    if (def.Key != Keys.None && (int)def.Key == (int)data.vkCode && (down || up))
+                    {
+                        if (up)
+                        {
+                            if (_editorKeyHookHeld)
+                            {
+                                _editorKeyHookHeld = false;
+                                return (IntPtr)1;
+                            }
+                            return NativeMethods.CallNextHookEx(_editorKeyHook, nCode, wParam, lParam);
+                        }
+
+                        if (!EditorHotkeyModifiersMatch(def) ||
+                            NativeMethods.GetForegroundWindow() != Handle ||
+                            IsTextEntryFocused())
+                        {
+                            return NativeMethods.CallNextHookEx(_editorKeyHook, nCode, wParam, lParam);
+                        }
+
+                        if (!_editorKeyHookHeld)
+                        {
+                            _editorKeyHookHeld = true;
+                            try { ToggleEyedropperShortcut(); } catch { }
+                        }
+                        return (IntPtr)1;
+                    }
+                }
+            }
+            catch
+            {
+                // 钩子异常不能影响系统键盘输入
+            }
+            return NativeMethods.CallNextHookEx(_editorKeyHook, nCode, wParam, lParam);
+        }
+
+        private static bool EditorHotkeyModifiersMatch(HotkeyDef def)
+        {
+            uint mods = 0;
+            if ((NativeMethods.GetKeyState(0x11) & 0x8000) != 0) mods |= NativeMethods.MOD_CONTROL;
+            if ((NativeMethods.GetKeyState(0x12) & 0x8000) != 0) mods |= NativeMethods.MOD_ALT;
+            if ((NativeMethods.GetKeyState(0x10) & 0x8000) != 0) mods |= NativeMethods.MOD_SHIFT;
+            if ((NativeMethods.GetKeyState(0x5B) & 0x8000) != 0 ||
+                (NativeMethods.GetKeyState(0x5C) & 0x8000) != 0) mods |= NativeMethods.MOD_WIN;
+            return mods == def.Mods;
+        }
+
+        private bool IsTextEntryFocused()
+        {
+            IntPtr focus = NativeMethods.GetFocus();
+            if (focus == IntPtr.Zero) return false;
+            Control control = Control.FromHandle(focus);
+            while (control != null)
+            {
+                if (control is TextBox) return true;
+                control = control.Parent;
+            }
+            return false;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            UninstallEditorHotkeyHook();
+            base.OnFormClosed(e);
+        }
+
         internal void ToggleColorPicker()
         {
             if (_colorPicker != null && !_colorPicker.IsDisposed)
@@ -1133,16 +1289,6 @@ namespace SnapPin
                 case EditorToolbar.IconEraser:
                     if (_tool == EditorTool.Eraser) { EnterMouseMode(); return; }
                     _tool = EditorTool.Eraser;
-                    Cursor = Cursors.Cross;
-                    ShowOptionsForTool();
-                    break;
-                case EditorToolbar.IconEyedropper:
-                    if (_tool == EditorTool.Eyedropper) { EnterMouseMode(); return; }
-                    _eyedropperReturnTool = _tool;
-                    _eyedropperTargetTool = ToolUsesInk(_tool)
-                        ? _tool
-                        : (ToolUsesInk(_inkTool) ? _inkTool : _shapeTool);
-                    _tool = EditorTool.Eyedropper;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
@@ -1651,21 +1797,7 @@ namespace SnapPin
             _inkByTool[_eyedropperTargetTool] = c;
             _inkTool = _eyedropperTargetTool;
 
-            EditorTool back = _eyedropperReturnTool;
-            _tool = back == EditorTool.Eyedropper ? EditorTool.Mouse : back;
-            _cursor = new Point(-1, -1);
-            if (_tool == EditorTool.Mouse)
-            {
-                if (_optionsBar != null) _optionsBar.Visible = false;
-                Cursor = Cursors.Default;
-            }
-            else
-            {
-                Cursor = Cursors.Cross;
-                ShowOptionsForTool();
-            }
-            UpdateToolButtons();
-            Invalidate();
+            ExitEyedropper();
         }
 
         private void DrawHoverInfo(Graphics g)
@@ -3811,6 +3943,10 @@ namespace SnapPin
                 if (target.IsGroup) MoveGroupOrder(target.Group, delta);
                 else if (target.Layer != null) MoveLayerOrder(target.Layer, delta);
             };
+            panel.RowMoveRequested += delegate(int fromRow, int toRow, bool after)
+            {
+                MoveRow(fromRow, toRow, after);
+            };
             panel.RenameRequested += delegate(int row)
             {
                 LayerRowTarget target = RowTarget(row);
@@ -3818,11 +3954,18 @@ namespace SnapPin
                 if (target.IsGroup) RenameGroup(target.Group);
                 else if (target.Layer != null) RenameLayer(target.Layer);
             };
+            panel.CloseClicked += delegate { HideLayerPanel(); };
 
             _layerPanel = panel;
             panel.Visible = false;
             Controls.Add(panel);
             panel.BringToFront();
+
+            LayerPanelToggleButton toggle = new LayerPanelToggleButton();
+            toggle.Visible = false;
+            toggle.Click += delegate { ShowLayerPanel(); };
+            _layerPanelButton = toggle;
+            Controls.Add(toggle);
         }
 
         private LayerRowTarget RowTarget(int row)
@@ -3850,6 +3993,7 @@ namespace SnapPin
                 groupRow.IsActiveGroup = group == _activeGroup;
                 groupRow.ChildCount = group.Layers.Count;
                 groupRow.Locked = group.Locked;
+                groupRow.Group = group;
                 rows.Add(groupRow);
                 LayerRowTarget groupTarget = new LayerRowTarget();
                 groupTarget.Group = group;
@@ -3866,6 +4010,8 @@ namespace SnapPin
                     layerRow.IsGroup = false;
                     layerRow.Locked = layer.Locked;
                     layerRow.ParentLocked = group.Locked;
+                    layerRow.Group = group;
+                    layerRow.Layer = layer;
                     rows.Add(layerRow);
                     LayerRowTarget layerTarget = new LayerRowTarget();
                     layerTarget.Group = group;
@@ -3898,6 +4044,37 @@ namespace SnapPin
             if (y + h > ClientSize.Height - 8) y = ClientSize.Height - h - 8;
             if (y < 8) y = 8;
             _layerPanel.Location = new Point(x, y);
+
+            if (_layerPanelButton != null && _layerPanelButton.Visible)
+            {
+                int bx = Math.Max(8, Math.Min(x, ClientSize.Width - _layerPanelButton.Width - 8));
+                int by = Math.Max(8, Math.Min(y, ClientSize.Height - _layerPanelButton.Height - 8));
+                _layerPanelButton.Location = new Point(bx, by);
+            }
+        }
+
+        private void HideLayerPanel()
+        {
+            if (_layerPanel == null) return;
+            _layerPanel.Visible = false;
+            if (_layerPanelButton != null)
+            {
+                _layerPanelButton.Visible = true;
+                PositionLayerPanel();
+                _layerPanelButton.BringToFront();
+            }
+            Invalidate();
+        }
+
+        private void ShowLayerPanel()
+        {
+            if (!_editing || _layerPanel == null) return;
+            _layerPanel.Visible = true;
+            if (_layerPanelButton != null) _layerPanelButton.Visible = false;
+            RefreshLayerPanel();
+            PositionLayerPanel();
+            _layerPanel.BringToFront();
+            Invalidate();
         }
 
         private void DuplicateSelectedItem()
@@ -4040,6 +4217,73 @@ namespace SnapPin
             if (_selectedLayer != null && _selectedLayer.Group == group) _selectedLayer = null;
             if (_activeGroup == group)
                 _activeGroup = _groups.Count > 0 ? _groups[_groups.Count - 1] : null;
+            SyncFlatLayers();
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void MoveRow(int fromRow, int toRow, bool after)
+        {
+            LayerRowTarget source = RowTarget(fromRow);
+            LayerRowTarget target = RowTarget(toRow);
+            if (source == null || target == null || source == target) return;
+            if (source.IsGroup)
+            {
+                if (!target.IsGroup) return;
+                MoveGroupTo(source.Group, target.Group, after);
+            }
+            else
+            {
+                if (target.IsGroup) return;
+                MoveLayerTo(source.Layer, target.Layer, after);
+            }
+        }
+
+        private void MoveGroupTo(LayerGroup group, LayerGroup target, bool after)
+        {
+            if (group == null || target == null || group == target || group.Locked || target.Locked)
+                return;
+            int from = _groups.IndexOf(group);
+            int to = _groups.IndexOf(target);
+            if (from < 0 || to < 0) return;
+
+            EndMarkerInteraction();
+            PushLayerUndo();
+            _groups.RemoveAt(from);
+            if (from < to) to--;
+            int insert = after ? to : to + 1;
+            insert = Math.Max(0, Math.Min(_groups.Count, insert));
+            _groups.Insert(insert, group);
+            SyncFlatLayers();
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void MoveLayerTo(AnnotLayer layer, AnnotLayer target, bool after)
+        {
+            if (layer == null || target == null || layer == target ||
+                layer.Group == null || target.Group == null ||
+                IsLayerLocked(layer) || IsLayerLocked(target))
+                return;
+            if (layer.Group.Locked || target.Group.Locked) return;
+
+            LayerGroup fromGroup = layer.Group;
+            LayerGroup toGroup = target.Group;
+            int from = fromGroup.Layers.IndexOf(layer);
+            int to = toGroup.Layers.IndexOf(target);
+            if (from < 0 || to < 0) return;
+
+            EndMarkerInteraction();
+            PushLayerUndo();
+            fromGroup.Layers.RemoveAt(from);
+            if (fromGroup == toGroup && from < to) to--;
+            layer.Group = toGroup;
+            int insert = after ? to : to + 1;
+            insert = Math.Max(0, Math.Min(toGroup.Layers.Count, insert));
+            toGroup.Layers.Insert(insert, layer);
+            _activeGroup = toGroup;
             SyncFlatLayers();
             RebuildWorkFromLayers();
             RefreshLayerPanel();

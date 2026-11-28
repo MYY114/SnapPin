@@ -23,6 +23,7 @@ namespace SnapPin
         private readonly TextBox _editorCopyFileBox = new TextBox();
         private readonly TextBox _editorUndoBox = new TextBox();
         private readonly TextBox _editorRedoBox = new TextBox();
+        private readonly TextBox _editorEyedropperBox = new TextBox();
         private readonly TextBox _dirBox = new TextBox();
         private readonly CheckBox _autoStart = new CheckBox();
         private readonly CheckBox _captureCursor = new CheckBox();
@@ -97,6 +98,7 @@ namespace SnapPin
             AddHotkeyRow(root, row++, "复制为图片文件", _editorCopyFileBox, cfg.EditorCopyFileHotkey);
             AddHotkeyRow(root, row++, "撤销", _editorUndoBox, cfg.EditorUndoHotkey);
             AddHotkeyRow(root, row++, "重做", _editorRedoBox, cfg.EditorRedoHotkey);
+            AddHotkeyRow(root, row++, "吸管取色", _editorEyedropperBox, cfg.EditorEyedropperHotkey);
 
             Label editorTip = new Label();
             editorTip.Text = "点右侧的小 × 可清除该项快捷键；留空表示禁用该快捷键。";
@@ -301,11 +303,12 @@ namespace SnapPin
                 _colorBox.Text.Trim(), _rulerBox.Text.Trim(), _magnifierBox.Text.Trim(),
                 _passThroughBox.Text.Trim(),
                 _editorCopyBox.Text.Trim(), _editorSaveBox.Text.Trim(), _editorPinBox.Text.Trim(),
-                _editorCopyFileBox.Text.Trim(), _editorUndoBox.Text.Trim(), _editorRedoBox.Text.Trim()
+                _editorCopyFileBox.Text.Trim(), _editorUndoBox.Text.Trim(), _editorRedoBox.Text.Trim(),
+                _editorEyedropperBox.Text.Trim()
             };
             string[] names = {
                 "区域截图", "贴图", "长截图", "取色", "屏幕标尺", "放大镜", "鼠标穿透",
-                "复制到剪贴板", "保存到文件", "贴到屏幕", "复制为图片文件", "撤销", "重做"
+                "复制到剪贴板", "保存到文件", "贴到屏幕", "复制为图片文件", "撤销", "重做", "吸管取色"
             };
 
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -344,6 +347,7 @@ namespace SnapPin
             cfg.EditorCopyFileHotkey = texts[10];
             cfg.EditorUndoHotkey = texts[11];
             cfg.EditorRedoHotkey = texts[12];
+            cfg.EditorEyedropperHotkey = texts[13];
             cfg.SaveDir = _dirBox.Text.Trim();
             cfg.AutoStart = _autoStart.Checked;
             cfg.CaptureCursor = _captureCursor.Checked;

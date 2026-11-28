@@ -29,6 +29,7 @@ namespace SnapPin
         public string EditorCopyFileHotkey = "Ctrl+Shift+C";
         public string EditorUndoHotkey = "Ctrl+Z";
         public string EditorRedoHotkey = "Ctrl+Y";
+        public string EditorEyedropperHotkey = "V";
 
         public string SaveDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SnapPin");
@@ -80,6 +81,7 @@ namespace SnapPin
                         case "hotkey.editor.copyfile": s.EditorCopyFileHotkey = val; break;
                         case "hotkey.editor.undo": s.EditorUndoHotkey = val; break;
                         case "hotkey.editor.redo": s.EditorRedoHotkey = val; break;
+                        case "hotkey.editor.eyedropper": s.EditorEyedropperHotkey = val; break;
                         case "save.dir": if (val.Length > 0) s.SaveDir = val; break;
                         case "auto.start": s.AutoStart = val == "1"; break;
                         case "capture.cursor": s.CaptureCursor = val == "1"; break;
@@ -123,6 +125,7 @@ namespace SnapPin
                 lines.Add("hotkey.editor.copyfile=" + EditorCopyFileHotkey);
                 lines.Add("hotkey.editor.undo=" + EditorUndoHotkey);
                 lines.Add("hotkey.editor.redo=" + EditorRedoHotkey);
+                lines.Add("hotkey.editor.eyedropper=" + EditorEyedropperHotkey);
                 lines.Add("save.dir=" + SaveDir);
                 lines.Add("auto.start=" + (AutoStart ? "1" : "0"));
                 lines.Add("capture.cursor=" + (CaptureCursor ? "1" : "0"));

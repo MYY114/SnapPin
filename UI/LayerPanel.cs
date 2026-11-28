@@ -18,6 +18,8 @@ namespace SnapPin
         public int ChildCount;
         public bool Locked;
         public bool ParentLocked;
+        public object Group;
+        public object Layer;
     }
 
     /// <summary>
@@ -40,6 +42,13 @@ namespace SnapPin
         private int _hoverRow = -1;
         private int _hoverButton = -1;
         private bool _hoverAddGroup;
+        private bool _hoverClose;
+        private bool _dragArmed;
+        private bool _draggingRow;
+        private int _dragFromRow = -1;
+        private int _dragTargetRow = -1;
+        private bool _dragAfter;
+        private Point _dragStart;
 
         public event Action<int> RowSelected;
         public event Action<int> VisibilityToggled;
@@ -50,6 +59,8 @@ namespace SnapPin
         public event Action<int> DeleteClicked;
         public event Action<int, int> MoveRequested;
         public event Action<int> RenameRequested;
+        public event Action CloseClicked;
+        public event Action<int, int, bool> RowMoveRequested;
 
         public LayerPanel()
         {
@@ -139,7 +150,12 @@ namespace SnapPin
 
         private Rectangle AddGroupRect()
         {
-            return new Rectangle(Width - 58, 7, 46, 22);
+            return new Rectangle(Width - 88, 7, 46, 22);
+        }
+
+        private Rectangle CloseRect()
+        {
+            return new Rectangle(Width - 30, 7, 22, 22);
         }
 
         private int ButtonAt(Point p)
@@ -197,6 +213,18 @@ namespace SnapPin
             TextRenderer.DrawText(g, "+ 组", _smallFont, add,
                 Color.FromArgb(30, 110, 190),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+            Rectangle close = CloseRect();
+            if (_hoverClose)
+            {
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(255, 235, 235)))
+                    g.FillRectangle(bg, close);
+            }
+            using (Pen p = new Pen(Color.FromArgb(145, 148, 154), 1.2f))
+            {
+                g.DrawLine(p, close.X + 7, close.Y + 7, close.Right - 7, close.Bottom - 7);
+                g.DrawLine(p, close.Right - 7, close.Y + 7, close.X + 7, close.Bottom - 7);
+            }
 
             int maxRow = Math.Min(_rows.Count, _scroll + VisibleRowCount);
             for (int i = _scroll; i < maxRow; i++)
@@ -260,6 +288,14 @@ namespace SnapPin
                     Color.FromArgb(70, 74, 80),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 x += widths[i] + 4;
+            }
+
+            if (_draggingRow && _dragTargetRow >= 0 && _dragTargetRow < _rows.Count)
+            {
+                Rectangle target = RowRect(_dragTargetRow);
+                int lineY = _dragAfter ? target.Bottom - 1 : target.Top;
+                using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 2f))
+                    g.DrawLine(p, 5, lineY, Width - 5, lineY);
             }
         }
 
@@ -402,6 +438,12 @@ namespace SnapPin
             if (e.Button != MouseButtons.Left) return;
             Focus();
 
+            if (CloseRect().Contains(e.Location))
+            {
+                if (CloseClicked != null) CloseClicked();
+                return;
+            }
+
             if (AddGroupRect().Contains(e.Location))
             {
                 if (AddGroupClicked != null) AddGroupClicked();
@@ -445,7 +487,36 @@ namespace SnapPin
             }
             _selected = row;
             if (RowSelected != null) RowSelected(row);
+            _dragArmed = true;
+            _draggingRow = false;
+            _dragFromRow = row;
+            _dragTargetRow = -1;
+            _dragStart = e.Location;
+            Capture = true;
             Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+
+            int fromRow = _dragFromRow;
+            int targetRow = _dragTargetRow;
+            bool after = _dragAfter;
+            bool moved = _draggingRow && fromRow >= 0 && targetRow >= 0 &&
+                         CanDrop(fromRow, targetRow);
+
+            _dragArmed = false;
+            _draggingRow = false;
+            _dragFromRow = -1;
+            _dragTargetRow = -1;
+            _dragAfter = false;
+            Capture = false;
+            Invalidate();
+
+            if (moved && RowMoveRequested != null)
+                RowMoveRequested(fromRow, targetRow, after);
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
@@ -466,24 +537,76 @@ namespace SnapPin
             int row = RowAt(e.Location);
             int button = ButtonAt(e.Location);
             bool add = AddGroupRect().Contains(e.Location);
+            bool close = CloseRect().Contains(e.Location);
+
+            if (_dragArmed && e.Button == MouseButtons.Left)
+            {
+                if (!_draggingRow)
+                {
+                    int dx = Math.Abs(e.X - _dragStart.X);
+                    int dy = Math.Abs(e.Y - _dragStart.Y);
+                    if (dx >= 4 || dy >= 4) _draggingRow = true;
+                }
+                if (_draggingRow)
+                {
+                    int target = RowAt(e.Location);
+                    bool after = false;
+                    if (target >= 0)
+                    {
+                        Rectangle tr = RowRect(target);
+                        after = e.Y > tr.Top + tr.Height / 2;
+                    }
+                    if (target >= 0 && !CanDrop(_dragFromRow, target)) target = -1;
+                    if (target != _dragTargetRow || after != _dragAfter)
+                    {
+                        _dragTargetRow = target;
+                        _dragAfter = after;
+                        Invalidate();
+                    }
+                    Cursor = Cursors.SizeNS;
+                    return;
+                }
+            }
+
+            _hoverClose = close;
             if (row != _hoverRow || button != _hoverButton || add != _hoverAddGroup)
             {
                 _hoverRow = row;
                 _hoverButton = button;
                 _hoverAddGroup = add;
-                Cursor = add || button >= 0 || row >= 0 ? Cursors.Hand : Cursors.Default;
-                Invalidate();
             }
+            Cursor = close || add || button >= 0 || row >= 0 ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        private bool CanDrop(int from, int to)
+        {
+            if (from < 0 || to < 0 || from >= _rows.Count || to >= _rows.Count || from == to)
+                return false;
+            LayerRowData source = _rows[from];
+            LayerRowData target = _rows[to];
+            if (source.IsGroup)
+            {
+                if (!target.IsGroup) return false;
+                return !source.Locked && !target.Locked;
+            }
+            if (target.IsGroup) return false;
+            if (source.Locked || source.ParentLocked || target.Locked || target.ParentLocked)
+                return false;
+            if (source.Group == null || target.Group == null) return false;
+            return true;
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (_hoverRow != -1 || _hoverButton != -1 || _hoverAddGroup)
+            if (_dragArmed || _draggingRow) return;
+            if (_hoverRow != -1 || _hoverButton != -1 || _hoverAddGroup || _hoverClose)
             {
                 _hoverRow = -1;
                 _hoverButton = -1;
                 _hoverAddGroup = false;
+                _hoverClose = false;
                 Invalidate();
             }
         }
@@ -506,6 +629,87 @@ namespace SnapPin
                 _smallFont.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>图层窗口收起后显示的“图层”小按钮，点击重新展开面板。</summary>
+    internal sealed class LayerPanelToggleButton : Button
+    {
+        private readonly Font _font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+        private bool _hover;
+
+        public LayerPanelToggleButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(250, 250, 251);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Text = "图层";
+            Size = new Size(62, 28);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle box = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath path = RoundedPath(box, 5f))
+            using (SolidBrush fill = new SolidBrush(_hover
+                ? Color.FromArgb(226, 239, 255) : Color.FromArgb(250, 250, 251)))
+            using (Pen edge = new Pen(Color.FromArgb(205, 216, 230), 1f))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(edge, path);
+            }
+
+            using (Pen p = new Pen(Color.FromArgb(70, 100, 135), 1.2f))
+            {
+                g.DrawRectangle(p, 9, 8, 11, 9);
+                g.DrawRectangle(p, 12, 5, 11, 9);
+                g.DrawLine(p, 9, 17, 20, 17);
+            }
+
+            TextRenderer.DrawText(g, "图层", _font,
+                new Rectangle(28, 0, Width - 30, Height),
+                Color.FromArgb(43, 45, 49),
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _font.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private static GraphicsPath RoundedPath(Rectangle r, float radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = radius * 2f;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
         }
     }
 }
