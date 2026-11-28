@@ -4,7 +4,7 @@
 ; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "1.5.5"
+#define AppVersion "1.6.0"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 

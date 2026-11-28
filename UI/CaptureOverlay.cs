@@ -100,6 +100,21 @@ namespace SnapPin
         private Bitmap _markerLayer;
         private readonly List<Bitmap> _editUndo = new List<Bitmap>();
         private readonly List<Bitmap> _editRedo = new List<Bitmap>();
+        private readonly List<List<LayerSnapshot>> _editUndoLayers = new List<List<LayerSnapshot>>();
+        private readonly List<List<LayerSnapshot>> _editRedoLayers = new List<List<LayerSnapshot>>();
+        private readonly List<AnnotLayer> _layers = new List<AnnotLayer>();
+        private Bitmap _actionBefore;
+        private EditorTool _actionTool;
+        private int _layerSeq;
+        private AnnotLayer _selectedLayer;
+        private bool _layerDragging;
+        private Point _layerDragPoint;
+        private Rectangle _layerDragStartBounds;
+        private bool _layerResizing;
+        private int _layerResizeHandle;
+        private Point _layerResizePoint;
+        private Rectangle _layerResizeStartBounds;
+        private LayerPanel _layerPanel;
         private EditorToolbar _toolbar;
         private EditorOptionsBar _optionsBar;
         private TextBox _textInput;
@@ -122,6 +137,22 @@ namespace SnapPin
             public IntPtr Handle;
             public Rectangle Rect;
             public string Title;
+        }
+
+        private sealed class AnnotLayer
+        {
+            public string Name;
+            public Bitmap Content;
+            public Rectangle Bounds;
+            public bool Visible = true;
+        }
+
+        private sealed class LayerSnapshot
+        {
+            public string Name;
+            public Bitmap Content;
+            public Rectangle Bounds;
+            public bool Visible;
         }
 
         private sealed class MenuColors : ProfessionalColorTable
@@ -560,7 +591,8 @@ namespace SnapPin
 
             if (_dragging)
             {
-                _sel = Normalize(_anchor, e.Location);
+                Point p = IsShiftDown() ? ConstrainSquarePoint(_anchor, e.Location) : e.Location;
+                _sel = Normalize(_anchor, p);
             }
             else if (_moving)
             {
@@ -581,13 +613,23 @@ namespace SnapPin
             Invalidate();
         }
 
-        protected override void OnMouseUp(MouseEventArgs e)
+        protected override void OnMouseLeave(EventArgs e)
         {
-            base.OnMouseUp(e);
+            base.OnMouseLeave(e);
+            if (_editing && _layerPanel != null && _layerPanel.Visible)
+            {
+                _cursor = new Point(-1, -1);
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {            base.OnMouseUp(e);
 
             if (_editing)
             {
                 EditMouseUp(e);
+                MaybeEndAnnotationAction();
                 return;
             }
 
@@ -605,7 +647,8 @@ namespace SnapPin
                 }
                 else
                 {
-                    _sel = Normalize(_anchor, e.Location);
+                    Point p = IsShiftDown() ? ConstrainSquarePoint(_anchor, e.Location) : e.Location;
+                    _sel = Normalize(_anchor, p);
                     if (_sel.Width < 3 || _sel.Height < 3)
                         _sel = Rectangle.Empty;
                 }
@@ -675,6 +718,24 @@ namespace SnapPin
 
             if (_editing)
             {
+                if (_tool == EditorTool.Mouse && _selectedLayer != null)
+                {
+                    if (e.KeyCode == Keys.Delete)
+                    {
+                        DeleteLayer(_selectedLayer);
+                        e.Handled = true;
+                        return;
+                    }
+                    if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right ||
+                        e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+                    {
+                        int dx = e.KeyCode == Keys.Left ? -1 : (e.KeyCode == Keys.Right ? 1 : 0);
+                        int dy = e.KeyCode == Keys.Up ? -1 : (e.KeyCode == Keys.Down ? 1 : 0);
+                        NudgeSelectedLayer(dx, dy);
+                        e.Handled = true;
+                        return;
+                    }
+                }
                 if (HandleEditShortcut(e.KeyData)) e.Handled = true;
                 return;
             }
@@ -784,16 +845,31 @@ namespace SnapPin
             _editing = true;
             _drawingEdit = false;
             _numberNext = 1;
+            ClearLayers();
             foreach (Bitmap b in _editUndo) b.Dispose();
             _editUndo.Clear();
+            _editUndoLayers.Clear();
             foreach (Bitmap b in _editRedo) b.Dispose();
             _editRedo.Clear();
+            _editRedoLayers.Clear();
+            if (_actionBefore != null)
+            {
+                _actionBefore.Dispose();
+                _actionBefore = null;
+            }
 
             BuildToolbar();
+            BuildLayerPanel();
             UpdateToolButtons();
             ShowOptionsForTool();
             PositionToolbar();
             _toolbar.Visible = true;
+            if (_layerPanel != null)
+            {
+                _layerPanel.Visible = true;
+                RefreshLayerPanel();
+                _layerPanel.BringToFront();
+            }
             Cursor = Cursors.Cross;
             Invalidate();
         }
@@ -803,11 +879,21 @@ namespace SnapPin
             RemoveTextInput(false);
             _editing = false;
             _drawingEdit = false;
+            _layerDragging = false;
+            _layerResizing = false;
+            Capture = false;
             DisposeMarkerLayer();
             ResetMarkerLineState();
             ResetPenLineState();
+            if (_actionBefore != null)
+            {
+                _actionBefore.Dispose();
+                _actionBefore = null;
+            }
             if (_toolbar != null) _toolbar.Visible = false;
             if (_optionsBar != null) _optionsBar.Visible = false;
+            if (_layerPanel != null) _layerPanel.Visible = false;
+            ClearLayers();
             if (_work != null)
             {
                 _work.Dispose();
@@ -820,8 +906,10 @@ namespace SnapPin
             }
             foreach (Bitmap b in _editUndo) b.Dispose();
             _editUndo.Clear();
+            _editUndoLayers.Clear();
             foreach (Bitmap b in _editRedo) b.Dispose();
             _editRedo.Clear();
+            _editRedoLayers.Clear();
             _sel = Rectangle.Empty;
             Invalidate();
         }
@@ -945,44 +1033,70 @@ namespace SnapPin
             options.BringToFront();
         }
 
+        private static bool IsShapeTool(EditorTool tool)
+        {
+            return tool == EditorTool.Rect || tool == EditorTool.Ellipse ||
+                   tool == EditorTool.RoundRect || tool == EditorTool.Line ||
+                   tool == EditorTool.Number;
+        }
+
+        private void EnterMouseMode()
+        {
+            _tool = EditorTool.Mouse;
+            _cursor = new Point(-1, -1);
+            if (_optionsBar != null) _optionsBar.Visible = false;
+            Cursor = Cursors.Default;
+            UpdateToolButtons();
+            PositionToolbar();
+            Invalidate();
+        }
+
         private void OnToolbarCommand(int index)
         {
+            _cursor = new Point(-1, -1);
             if (_textInput != null) CommitText();
             EndMarkerInteraction();
 
             switch (index)
             {
                 case EditorToolbar.IconShape:
+                    if (IsShapeTool(_tool)) { EnterMouseMode(); return; }
                     _tool = _shapeTool;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
                 case EditorToolbar.IconArrow:
+                    if (IsArrowTool(_tool)) { EnterMouseMode(); return; }
                     _tool = _arrowTool;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
                 case EditorToolbar.IconPen:
+                    if (_tool == EditorTool.Pen) { EnterMouseMode(); return; }
                     _tool = EditorTool.Pen;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
                 case EditorToolbar.IconMarker:
+                    if (_tool == EditorTool.Highlight) { EnterMouseMode(); return; }
                     _tool = EditorTool.Highlight;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
                 case EditorToolbar.IconMosaic:
+                    if (_tool == EditorTool.Mosaic) { EnterMouseMode(); return; }
                     _tool = EditorTool.Mosaic;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
                 case EditorToolbar.IconText:
+                    if (_tool == EditorTool.Text) { EnterMouseMode(); return; }
                     _tool = EditorTool.Text;
                     Cursor = Cursors.IBeam;
                     ShowOptionsForTool();
                     break;
                 case EditorToolbar.IconEraser:
+                    if (_tool == EditorTool.Eraser) { EnterMouseMode(); return; }
                     _tool = EditorTool.Eraser;
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
@@ -1199,6 +1313,7 @@ namespace SnapPin
             _toolbar.Location = new Point(x, y);
             if (optionsVisible)
                 _optionsBar.Location = new Point(x, y + th);
+            PositionLayerPanel();
         }
 
         private void ShowOptionsMenu()
@@ -1391,6 +1506,7 @@ namespace SnapPin
                 case EditorTool.DoubleArrow: return "双向箭头";
                 case EditorTool.ReverseArrow: return "反向箭头";
                 case EditorTool.CurvedArrow: return "曲线箭头";
+                case EditorTool.Mouse: return "鼠标";
             }
             return tool.ToString();
         }
@@ -1425,6 +1541,45 @@ namespace SnapPin
 
             if (_textInput != null)
                 DrawTextEditor(g);
+
+            DrawSelectedLayer(g);
+            DrawHoverInfo(g);
+        }
+
+        private void DrawHoverInfo(Graphics g)
+        {
+            if (!_editing || _work == null || _textInput != null) return;
+            if (_cursor.X < _sel.Left || _cursor.Y < _sel.Top ||
+                _cursor.X >= _sel.Right || _cursor.Y >= _sel.Bottom) return;
+
+            int x = _cursor.X - _sel.Left;
+            int y = _cursor.Y - _sel.Top;
+            Color c = _work.GetPixel(x, y);
+            string text = "x " + x + "   y " + y + "   #" +
+                          c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+            Size size = TextRenderer.MeasureText(text, _badgeFont);
+            int w = size.Width + 24;
+            int h = size.Height + 8;
+            int bx = _cursor.X + 16;
+            int by = _cursor.Y + 18;
+            if (bx + w > ClientSize.Width - 8) bx = _cursor.X - w - 14;
+            if (by + h > ClientSize.Height - 8) by = _cursor.Y - h - 14;
+            if (bx < 4) bx = 4;
+            if (by < 4) by = 4;
+
+            Rectangle box = new Rectangle(bx, by, w, h);
+            using (GraphicsPath path = RoundRectPath(box, 4f))
+            {
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(232, 40, 42, 46)))
+                    g.FillPath(bg, path);
+            }
+            using (SolidBrush swatch = new SolidBrush(c))
+                g.FillRectangle(swatch, box.X + 6, box.Y + 5, 12, h - 10);
+            using (Pen edge = new Pen(Color.FromArgb(100, 255, 255, 255)))
+                g.DrawRectangle(edge, box.X + 5, box.Y + 4, 13, h - 9);
+            TextRenderer.DrawText(g, text, _badgeFont,
+                new Rectangle(box.X + 24, box.Y, box.Width - 24, box.Height),
+                Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
         }
 
         private Font CreateTextFont()
@@ -1620,13 +1775,23 @@ namespace SnapPin
             if (_textInput != null)
             {
                 CommitText();
-                if (_sel.Contains(e.Location)) return;
+                if (_sel.Contains(e.Location) && _tool != EditorTool.Mouse) return;
             }
 
             if (_curveAdjusting)
             {
                 CommitCurvePreview();
                 return;
+            }
+
+            if (_tool == EditorTool.Mouse && _selectedLayer != null)
+            {
+                int layerHandle = HitLayerHandle(e.Location);
+                if (layerHandle >= 0)
+                {
+                    BeginLayerResize(layerHandle, e.Location);
+                    return;
+                }
             }
 
             int hit = HitHandle(e.Location);
@@ -1648,6 +1813,12 @@ namespace SnapPin
             }
 
             Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+
+            if (_tool == EditorTool.Mouse)
+            {
+                MouseModeDown(e);
+                return;
+            }
 
             if (IsArrowTool(_tool))
             {
@@ -1756,6 +1927,26 @@ namespace SnapPin
                 return;
             }
 
+            if (_layerResizing)
+            {
+                UpdateLayerResize(e.Location);
+                return;
+            }
+
+            if (_layerDragging && _selectedLayer != null)
+            {
+                int dx = e.X - _layerDragPoint.X;
+                int dy = e.Y - _layerDragPoint.Y;
+                _selectedLayer.Bounds = new Rectangle(
+                    _layerDragStartBounds.X + dx,
+                    _layerDragStartBounds.Y + dy,
+                    _layerDragStartBounds.Width,
+                    _layerDragStartBounds.Height);
+                RebuildWorkFromLayers();
+                Invalidate();
+                return;
+            }
+
             Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
 
             if (_shiftLineActive)
@@ -1834,7 +2025,8 @@ namespace SnapPin
                 }
                 if (_arrowPending)
                 {
-                    _arrowCurrent = rel;
+                    _arrowCurrent = IsShiftDown() ? ConstrainAxisPoint(_arrowAnchor, rel) : rel;
+                    if (_curveAdjusting && IsShiftDown()) _curveBend = 0f;
                     Invalidate();
                     return;
                 }
@@ -1843,6 +2035,7 @@ namespace SnapPin
             if (!_drawingEdit)
             {
                 UpdateEditCursor(e.Location);
+                Invalidate();
                 return;
             }
 
@@ -1879,6 +2072,25 @@ namespace SnapPin
             if (_editResizing)
             {
                 FinishEditResize(e.Location);
+                return;
+            }
+
+            if (_layerResizing)
+            {
+                _layerResizing = false;
+                _layerResizeHandle = -1;
+                Capture = false;
+                RefreshLayerPanel();
+                Invalidate();
+                return;
+            }
+
+            if (_layerDragging)
+            {
+                _layerDragging = false;
+                Cursor = Cursors.Default;
+                RefreshLayerPanel();
+                Invalidate();
                 return;
             }
 
@@ -2062,11 +2274,29 @@ namespace SnapPin
                 return;
             }
 
+            if (_tool == EditorTool.Mouse)
+            {
+                int layerHandle = HitLayerHandle(p);
+                if (layerHandle >= 0)
+                {
+                    Cursor = CursorForHandle(layerHandle);
+                    return;
+                }
+            }
+
             int hit = HitHandle(p);
             if (hit < 0) hit = HitEdge(p);
             if (hit >= 0)
             {
                 Cursor = CursorForHandle(hit);
+                return;
+            }
+
+            if (_tool == EditorTool.Mouse)
+            {
+                if (_layerDragging) Cursor = Cursors.SizeAll;
+                else if (_layerResizing) Cursor = CursorForHandle(_layerResizeHandle);
+                else Cursor = HitLayer(p) != null ? Cursors.Hand : Cursors.Default;
                 return;
             }
 
@@ -2206,6 +2436,14 @@ namespace SnapPin
             SelectedScreenRect = new Rectangle(
                 newSel.X + _screenBounds.X, newSel.Y + _screenBounds.Y,
                 newSel.Width, newSel.Height);
+            int shiftX = sourceSel.X - newSel.X;
+            int shiftY = sourceSel.Y - newSel.Y;
+            foreach (AnnotLayer layer in _layers)
+            {
+                layer.Bounds = new Rectangle(layer.Bounds.X + shiftX,
+                    layer.Bounds.Y + shiftY,
+                    layer.Bounds.Width, layer.Bounds.Height);
+            }
             if (oldWork != null) oldWork.Dispose();
             if (oldBase != null) oldBase.Dispose();
 
@@ -2222,6 +2460,8 @@ namespace SnapPin
             foreach (Bitmap b in _editRedo) b.Dispose();
             _editUndo.Clear();
             _editRedo.Clear();
+            _editUndoLayers.Clear();
+            _editRedoLayers.Clear();
             UpdateToolButtons();
         }
 
@@ -2496,6 +2736,7 @@ namespace SnapPin
             else
                 EndArrowInteraction();
             _drawingEdit = false;
+            EndAnnotationAction();
         }
 
         private bool TryEndActiveLine()
@@ -2520,6 +2761,7 @@ namespace SnapPin
             if (ended)
             {
                 _drawingEdit = false;
+                EndAnnotationAction();
                 Invalidate();
             }
             return ended;
@@ -2547,7 +2789,7 @@ namespace SnapPin
         private void FinishArrowGesture(Point client)
         {
             Point rel = ClampWork(new Point(client.X - _sel.Left, client.Y - _sel.Top));
-            _arrowCurrent = rel;
+            _arrowCurrent = IsShiftDown() ? ConstrainAxisPoint(_arrowAnchor, rel) : rel;
             _arrowGesture = false;
 
             int dx = _arrowCurrent.X - _arrowAnchor.X;
@@ -2610,11 +2852,19 @@ namespace SnapPin
             }
 
             ResetArrowState();
+            EndAnnotationAction();
             Invalidate();
         }
 
         private void UpdateCurveBend(Point pointer)
         {
+            if (IsShiftDown())
+            {
+                _curveBend = 0f;
+                Invalidate();
+                return;
+            }
+
             float dx = _arrowCurrent.X - _arrowAnchor.X;
             float dy = _arrowCurrent.Y - _arrowAnchor.Y;
             float len = (float)Math.Sqrt(dx * dx + dy * dy);
@@ -2921,6 +3171,7 @@ namespace SnapPin
                     }
                 }
             }
+            EndAnnotationAction();
             Invalidate();
         }
 
@@ -2939,14 +3190,556 @@ namespace SnapPin
         private void PushWorkUndo()
         {
             if (_work == null) return;
+            PushUndoCore(true);
+        }
+
+        private void PushLayerUndo()
+        {
+            if (_work == null) return;
+            PushUndoCore(false);
+        }
+
+        private void PushUndoCore(bool beginAction)
+        {
+            if (_work == null) return;
+
             _editUndo.Add((Bitmap)_work.Clone());
+            _editUndoLayers.Add(SnapshotLayers());
             if (_editUndo.Count > 12)
             {
                 _editUndo[0].Dispose();
                 _editUndo.RemoveAt(0);
+                _editUndoLayers.RemoveAt(0);
             }
             foreach (Bitmap b in _editRedo) b.Dispose();
             _editRedo.Clear();
+            _editRedoLayers.Clear();
+
+            if (beginAction && _actionBefore == null)
+            {
+                _actionBefore = (Bitmap)_work.Clone();
+                _actionTool = _tool;
+            }
+        }
+
+        private List<LayerSnapshot> SnapshotLayers()
+        {
+            List<LayerSnapshot> list = new List<LayerSnapshot>();
+            foreach (AnnotLayer layer in _layers)
+            {
+                LayerSnapshot s = new LayerSnapshot();
+                s.Name = layer.Name;
+                s.Content = layer.Content;
+                s.Bounds = layer.Bounds;
+                s.Visible = layer.Visible;
+                list.Add(s);
+            }
+            return list;
+        }
+
+        private void RestoreLayers(List<LayerSnapshot> snapshot)
+        {
+            _layers.Clear();
+            _selectedLayer = null;
+            if (snapshot != null)
+            {
+                foreach (LayerSnapshot s in snapshot)
+                {
+                    AnnotLayer layer = new AnnotLayer();
+                    layer.Name = s.Name;
+                    layer.Content = s.Content;
+                    layer.Bounds = s.Bounds;
+                    layer.Visible = s.Visible;
+                    _layers.Add(layer);
+                }
+            }
+            RefreshLayerPanel();
+        }
+
+        // ───────── 图层 / 标注对象 ─────────
+
+        private string NextLayerName(EditorTool tool)
+        {
+            string baseName = ToolName(tool);
+            if (tool == EditorTool.Highlight) baseName = "记号笔";
+            if (tool == EditorTool.Mouse) baseName = "标注";
+            return baseName + " " + (++_layerSeq);
+        }
+
+        private void ClearLayers()
+        {
+            foreach (AnnotLayer layer in _layers)
+            {
+                if (layer.Content != null) layer.Content.Dispose();
+            }
+            _layers.Clear();
+            _selectedLayer = null;
+            _layerSeq = 0;
+            _layerDragging = false;
+        }
+
+        private void EndAnnotationAction()
+        {
+            if (_actionBefore == null) return;
+            Bitmap before = _actionBefore;
+            EditorTool tool = _actionTool;
+            _actionBefore = null;
+            _actionTool = EditorTool.Mouse;
+
+            if (_work != null && before.Width == _work.Width && before.Height == _work.Height &&
+                tool != EditorTool.Eraser && tool != EditorTool.Mosaic)
+            {
+                AddLayerFromDiff(before, tool);
+            }
+            before.Dispose();
+            RefreshLayerPanel();
+        }
+
+        private void MaybeEndAnnotationAction()
+        {
+            if (_actionBefore == null) return;
+            if (_drawingEdit || _arrowGesture || _arrowPending || _curveAdjusting ||
+                _markerLineActive || _penLineActive || _shiftLineActive ||
+                _textInput != null)
+                return;
+            EndAnnotationAction();
+        }
+
+        private void AddLayerFromDiff(Bitmap before, EditorTool tool)
+        {
+            if (before == null || _work == null) return;
+
+            int w = _work.Width;
+            int h = _work.Height;
+            Rectangle area = new Rectangle(0, 0, w, h);
+            BitmapData oldData = null;
+            BitmapData newData = null;
+            try
+            {
+                oldData = before.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                newData = _work.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                int oldStride = oldData.Stride;
+                int newStride = newData.Stride;
+                if (oldStride != newStride) return;
+
+                byte[] oldBytes = new byte[oldStride * h];
+                byte[] newBytes = new byte[newStride * h];
+                Marshal.Copy(oldData.Scan0, oldBytes, 0, oldBytes.Length);
+                Marshal.Copy(newData.Scan0, newBytes, 0, newBytes.Length);
+
+                int minX = w, minY = h, maxX = -1, maxY = -1;
+                for (int y = 0; y < h; y++)
+                {
+                    int row = y * newStride;
+                    for (int x = 0; x < w; x++)
+                    {
+                        int i = row + x * 4;
+                        if (oldBytes[i] == newBytes[i] &&
+                            oldBytes[i + 1] == newBytes[i + 1] &&
+                            oldBytes[i + 2] == newBytes[i + 2] &&
+                            oldBytes[i + 3] == newBytes[i + 3])
+                            continue;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+                if (maxX < minX || maxY < minY) return;
+
+                Rectangle bounds = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+                Bitmap content = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+                BitmapData contentData = null;
+                try
+                {
+                    contentData = content.LockBits(
+                        new Rectangle(0, 0, content.Width, content.Height),
+                        ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                    int stride = contentData.Stride;
+                    byte[] contentBytes = new byte[stride * content.Height];
+
+                    bool highlight = tool == EditorTool.Highlight;
+                    byte inkB = (byte)_ink.B;
+                    byte inkG = (byte)_ink.G;
+                    byte inkR = (byte)_ink.R;
+
+                    for (int y = 0; y < bounds.Height; y++)
+                    {
+                        int srcRow = (y + bounds.Y) * newStride;
+                        int dstRow = y * stride;
+                        for (int x = 0; x < bounds.Width; x++)
+                        {
+                            int sx = x + bounds.X;
+                            int si = srcRow + sx * 4;
+                            int di = dstRow + x * 4;
+                            if (oldBytes[si] == newBytes[si] &&
+                                oldBytes[si + 1] == newBytes[si + 1] &&
+                                oldBytes[si + 2] == newBytes[si + 2] &&
+                                oldBytes[si + 3] == newBytes[si + 3])
+                                continue;
+
+                            if (highlight)
+                            {
+                                contentBytes[di] = inkB;
+                                contentBytes[di + 1] = inkG;
+                                contentBytes[di + 2] = inkR;
+                                contentBytes[di + 3] = 80;
+                            }
+                            else
+                            {
+                                contentBytes[di] = newBytes[si];
+                                contentBytes[di + 1] = newBytes[si + 1];
+                                contentBytes[di + 2] = newBytes[si + 2];
+                                contentBytes[di + 3] = 255;
+                            }
+                        }
+                    }
+                    Marshal.Copy(contentBytes, 0, contentData.Scan0, contentBytes.Length);
+                }
+                finally
+                {
+                    if (contentData != null) content.UnlockBits(contentData);
+                }
+
+                AnnotLayer layer = new AnnotLayer();
+                layer.Name = NextLayerName(tool);
+                layer.Content = content;
+                layer.Bounds = bounds;
+                _layers.Add(layer);
+                _selectedLayer = layer;
+            }
+            finally
+            {
+                if (oldData != null) before.UnlockBits(oldData);
+                if (newData != null) _work.UnlockBits(newData);
+            }
+        }
+
+        private void RebuildWorkFromLayers()
+        {
+            if (_base == null) return;
+            Bitmap next = (Bitmap)_base.Clone();
+            using (Graphics g = Graphics.FromImage(next))
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                foreach (AnnotLayer layer in _layers)
+                {
+                    if (!layer.Visible || layer.Content == null) continue;
+                    g.DrawImage(layer.Content, layer.Bounds);
+                }
+            }
+            Bitmap old = _work;
+            _work = next;
+            if (old != null) old.Dispose();
+        }
+
+        private void BuildLayerPanel()
+        {
+            if (_layerPanel != null) return;
+
+            LayerPanel panel = new LayerPanel();
+            panel.LayerSelected += delegate(int topIndex)
+            {
+                AnnotLayer layer = LayerFromTop(topIndex);
+                if (layer == null) return;
+                _selectedLayer = layer;
+                _tool = EditorTool.Mouse;
+                if (_optionsBar != null) _optionsBar.Visible = false;
+                Cursor = Cursors.Default;
+                UpdateToolButtons();
+                RefreshLayerPanel();
+                Invalidate();
+            };
+            panel.VisibilityToggled += delegate(int topIndex)
+            {
+                AnnotLayer layer = LayerFromTop(topIndex);
+                if (layer == null) return;
+                EndMarkerInteraction();
+                PushLayerUndo();
+                layer.Visible = !layer.Visible;
+                RebuildWorkFromLayers();
+                RefreshLayerPanel();
+                PositionLayerPanel();
+                Invalidate();
+            };
+            panel.DuplicateClicked += delegate { DuplicateSelectedLayer(); };
+            panel.DeleteClicked += delegate(int topIndex)
+            {
+                AnnotLayer layer = LayerFromTop(topIndex);
+                if (layer != null) DeleteLayer(layer);
+            };
+            panel.MoveRequested += delegate(int topIndex, int delta)
+            {
+                AnnotLayer layer = LayerFromTop(topIndex);
+                if (layer != null) MoveLayerOrder(layer, delta);
+            };
+            panel.RenameRequested += delegate(int topIndex)
+            {
+                AnnotLayer layer = LayerFromTop(topIndex);
+                if (layer != null) RenameLayer(layer);
+            };
+
+            _layerPanel = panel;
+            panel.Visible = false;
+            Controls.Add(panel);
+            panel.BringToFront();
+        }
+
+        private AnnotLayer LayerFromTop(int topIndex)
+        {
+            if (topIndex < 0 || topIndex >= _layers.Count) return null;
+            return _layers[_layers.Count - 1 - topIndex];
+        }
+
+        private int TopIndexOf(AnnotLayer layer)
+        {
+            int index = _layers.IndexOf(layer);
+            return index < 0 ? -1 : _layers.Count - 1 - index;
+        }
+
+        private void RefreshLayerPanel()
+        {
+            _cursor = new Point(-1, -1);
+            if (_layerPanel == null) return;
+            List<string> names = new List<string>();
+            List<bool> visible = new List<bool>();
+            for (int i = _layers.Count - 1; i >= 0; i--)
+            {
+                names.Add(_layers[i].Name);
+                visible.Add(_layers[i].Visible);
+            }
+            _layerPanel.SetRows(names, visible, TopIndexOf(_selectedLayer));
+            PositionLayerPanel();
+        }
+
+        private void PositionLayerPanel()
+        {
+            if (_layerPanel == null) return;
+            int w = _layerPanel.Width;
+            int h = _layerPanel.Height;
+            int x = _sel.Right + 8;
+            if (x + w > ClientSize.Width - 8) x = _sel.Left - w - 8;
+            if (x < 8) x = 8;
+            int y = _sel.Top;
+            if (y + h > ClientSize.Height - 8) y = ClientSize.Height - h - 8;
+            if (y < 8) y = 8;
+            _layerPanel.Location = new Point(x, y);
+        }
+
+        private void DuplicateSelectedLayer()
+        {
+            if (_selectedLayer == null) return;
+            EndMarkerInteraction();
+            PushLayerUndo();
+            AnnotLayer copy = new AnnotLayer();
+            copy.Name = _selectedLayer.Name + " 副本";
+            copy.Content = (Bitmap)_selectedLayer.Content.Clone();
+            copy.Bounds = new Rectangle(_selectedLayer.Bounds.X + 12,
+                _selectedLayer.Bounds.Y + 12,
+                _selectedLayer.Bounds.Width, _selectedLayer.Bounds.Height);
+            copy.Visible = _selectedLayer.Visible;
+            int index = _layers.IndexOf(_selectedLayer);
+            _layers.Insert(index + 1, copy);
+            _selectedLayer = copy;
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void NudgeSelectedLayer(int dx, int dy)
+        {
+            if (_selectedLayer == null || (dx == 0 && dy == 0)) return;
+            EndMarkerInteraction();
+            PushLayerUndo();
+            _selectedLayer.Bounds = new Rectangle(
+                _selectedLayer.Bounds.X + dx,
+                _selectedLayer.Bounds.Y + dy,
+                _selectedLayer.Bounds.Width,
+                _selectedLayer.Bounds.Height);
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void DeleteLayer(AnnotLayer layer)
+        {
+            int index = _layers.IndexOf(layer);
+            if (index < 0) return;
+            EndMarkerInteraction();
+            PushLayerUndo();
+            _layers.RemoveAt(index);
+            if (_selectedLayer == layer) _selectedLayer = null;
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void MoveLayerOrder(AnnotLayer layer, int delta)
+        {
+            int index = _layers.IndexOf(layer);
+            if (index < 0 || delta == 0) return;
+            int target = index - delta;
+            target = Math.Max(0, Math.Min(_layers.Count - 1, target));
+            if (target == index) return;
+
+            EndMarkerInteraction();
+            PushLayerUndo();
+            _layers.RemoveAt(index);
+            _layers.Insert(target, layer);
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void RenameLayer(AnnotLayer layer)
+        {
+            if (layer == null) return;
+            string value = Microsoft.VisualBasic.Interaction.InputBox(
+                "输入新的图层名称：", "重命名图层", layer.Name);
+            if (string.IsNullOrEmpty(value)) return;
+            layer.Name = value.Trim();
+            RefreshLayerPanel();
+        }
+
+        private AnnotLayer HitLayer(Point client)
+        {
+            if (_sel.IsEmpty) return null;
+            Point rel = new Point(client.X - _sel.Left, client.Y - _sel.Top);
+            for (int i = _layers.Count - 1; i >= 0; i--)
+            {
+                AnnotLayer layer = _layers[i];
+                if (!layer.Visible || layer.Content == null) continue;
+                Rectangle b = layer.Bounds;
+                if (!b.Contains(rel)) continue;
+
+                int lx = rel.X - b.X;
+                int ly = rel.Y - b.Y;
+                int cw = layer.Content.Width;
+                int ch = layer.Content.Height;
+                if (cw <= 0 || ch <= 0 || b.Width <= 0 || b.Height <= 0) continue;
+                int sx = lx * cw / b.Width;
+                int sy = ly * ch / b.Height;
+                int r = 2;
+                for (int y = Math.Max(0, sy - r); y <= Math.Min(ch - 1, sy + r); y++)
+                {
+                    for (int x = Math.Max(0, sx - r); x <= Math.Min(cw - 1, sx + r); x++)
+                    {
+                        if (layer.Content.GetPixel(x, y).A > 0) return layer;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private void MouseModeDown(MouseEventArgs e)
+        {
+            AnnotLayer hit = HitLayer(e.Location);
+            _selectedLayer = hit;
+            if (hit != null)
+            {
+                _layerDragging = true;
+                _layerDragPoint = e.Location;
+                _layerDragStartBounds = hit.Bounds;
+                PushLayerUndo();
+                Cursor = Cursors.SizeAll;
+            }
+            else
+            {
+                Cursor = Cursors.Default;
+            }
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void BeginLayerResize(int handle, Point point)
+        {
+            if (_selectedLayer == null) return;
+            _layerResizing = true;
+            _layerResizeHandle = handle;
+            _layerResizePoint = point;
+            _layerResizeStartBounds = _selectedLayer.Bounds;
+            PushLayerUndo();
+            Cursor = CursorForHandle(handle);
+            Capture = true;
+            Invalidate();
+        }
+
+        private void UpdateLayerResize(Point point)
+        {
+            if (!_layerResizing || _selectedLayer == null) return;
+            int dx = point.X - _layerResizePoint.X;
+            int dy = point.Y - _layerResizePoint.Y;
+            Rectangle r = ResizeRect(_layerResizeStartBounds, _layerResizeHandle, dx, dy);
+            if (r.Width < 4 || r.Height < 4) return;
+            _selectedLayer.Bounds = r;
+            RebuildWorkFromLayers();
+            Invalidate();
+        }
+
+        private void DrawSelectedLayer(Graphics g)
+        {
+            if (_selectedLayer == null || !_selectedLayer.Visible) return;
+            Rectangle r = LayerClientRect(_selectedLayer);
+            using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.4f))
+            {
+                p.DashStyle = DashStyle.Dash;
+                g.DrawRectangle(p, r);
+            }
+
+            if (_tool == EditorTool.Mouse && !_layerResizing)
+            {
+                Rectangle[] hs = LayerHandles(_selectedLayer);
+                using (SolidBrush b = new SolidBrush(Color.White))
+                using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.3f))
+                {
+                    foreach (Rectangle h in hs)
+                    {
+                        g.FillRectangle(b, h);
+                        g.DrawRectangle(p, h);
+                    }
+                }
+            }
+        }
+
+        private Rectangle LayerClientRect(AnnotLayer layer)
+        {
+            return new Rectangle(_sel.Left + layer.Bounds.X, _sel.Top + layer.Bounds.Y,
+                layer.Bounds.Width, layer.Bounds.Height);
+        }
+
+        private Rectangle[] LayerHandles(AnnotLayer layer)
+        {
+            Rectangle r = LayerClientRect(layer);
+            int s = 7;
+            int cx = r.Left + r.Width / 2;
+            int cy = r.Top + r.Height / 2;
+            return new Rectangle[]
+            {
+                new Rectangle(r.Left - s / 2, r.Top - s / 2, s, s),
+                new Rectangle(cx - s / 2, r.Top - s / 2, s, s),
+                new Rectangle(r.Right - s / 2, r.Top - s / 2, s, s),
+                new Rectangle(r.Right - s / 2, cy - s / 2, s, s),
+                new Rectangle(r.Right - s / 2, r.Bottom - s / 2, s, s),
+                new Rectangle(cx - s / 2, r.Bottom - s / 2, s, s),
+                new Rectangle(r.Left - s / 2, r.Bottom - s / 2, s, s),
+                new Rectangle(r.Left - s / 2, cy - s / 2, s, s)
+            };
+        }
+
+        private int HitLayerHandle(Point p)
+        {
+            if (_tool != EditorTool.Mouse || _selectedLayer == null || !_selectedLayer.Visible)
+                return -1;
+            Rectangle[] hs = LayerHandles(_selectedLayer);
+            for (int i = 0; i < hs.Length; i++)
+            {
+                Rectangle r = hs[i];
+                r.Inflate(3, 3);
+                if (r.Contains(p)) return i;
+            }
+            return -1;
         }
 
         private bool HasWorkChanges()
@@ -2998,11 +3791,16 @@ namespace SnapPin
             if (_editUndo.Count == 0 || _work == null) return;
             Bitmap last = _editUndo[_editUndo.Count - 1];
             _editUndo.RemoveAt(_editUndo.Count - 1);
+            List<LayerSnapshot> layers = _editUndoLayers.Count > 0
+                ? _editUndoLayers[_editUndoLayers.Count - 1] : null;
+            if (_editUndoLayers.Count > 0) _editUndoLayers.RemoveAt(_editUndoLayers.Count - 1);
 
             _editRedo.Add((Bitmap)_work.Clone());
+            _editRedoLayers.Add(SnapshotLayers());
             Bitmap old = _work;
             _work = last;
             old.Dispose();
+            RestoreLayers(layers);
 
             UpdateToolButtons();
             Invalidate();
@@ -3022,11 +3820,16 @@ namespace SnapPin
             if (_editRedo.Count == 0 || _work == null) return;
             Bitmap next = _editRedo[_editRedo.Count - 1];
             _editRedo.RemoveAt(_editRedo.Count - 1);
+            List<LayerSnapshot> layers = _editRedoLayers.Count > 0
+                ? _editRedoLayers[_editRedoLayers.Count - 1] : null;
+            if (_editRedoLayers.Count > 0) _editRedoLayers.RemoveAt(_editRedoLayers.Count - 1);
 
             _editUndo.Add((Bitmap)_work.Clone());
+            _editUndoLayers.Add(SnapshotLayers());
             Bitmap old = _work;
             _work = next;
             old.Dispose();
+            RestoreLayers(layers);
 
             UpdateToolButtons();
             Invalidate();
@@ -3213,8 +4016,15 @@ namespace SnapPin
                 foreach (Bitmap b in _editRedo) b.Dispose();
                 _editRedo.Clear();
                 if (_optionsMenu != null) _optionsMenu.Dispose();
+                if (_layerPanel != null) _layerPanel.Dispose();
                 if (_toolbar != null) _toolbar.Dispose();
                 if (_optionsBar != null) _optionsBar.Dispose();
+                if (_actionBefore != null)
+                {
+                    _actionBefore.Dispose();
+                    _actionBefore = null;
+                }
+                ClearLayers();
                 if (_caretTimer != null)
                 {
                     _caretTimer.Stop();
