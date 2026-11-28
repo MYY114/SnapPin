@@ -97,7 +97,7 @@ namespace SnapPin
             _fontBox = new ComboBox();
             _fontBox.DropDownStyle = ComboBoxStyle.DropDownList;
             _fontBox.FlatStyle = FlatStyle.Flat;
-            _fontBox.Font = new Font("Microsoft YaHei UI", 7f);
+            _fontBox.Font = new Font("Microsoft YaHei UI", 6.5f);
             _fontBox.IntegralHeight = false;
             _fontBox.DropDownHeight = 180;
             _fontBox.TabStop = false;
@@ -271,8 +271,8 @@ namespace SnapPin
         private void UpdateComboBounds()
         {
             if (_fontBox == null || _sizeBox == null) return;
-            _fontBox.Bounds = new Rectangle(74, 4, 108, 25);
-            _sizeBox.Bounds = new Rectangle(184, 4, 47, 25);
+            _fontBox.Bounds = new Rectangle(84, 4, 104, 25);
+            _sizeBox.Bounds = new Rectangle(190, 4, 44, 25);
         }
 
         protected override void OnResize(EventArgs e)
@@ -288,15 +288,16 @@ namespace SnapPin
                 Region = new Region(path);
         }
 
+        private Rectangle RectDot { get { return new Rectangle(0, 0, 28, Height); } }
         private Rectangle RectColor { get { return new Rectangle(RectPalette.X - 33, 0, 33, Height); } }
         private Rectangle RectFill { get { return new Rectangle(33, 0, 33, Height); } }
         private Rectangle RectShape(int i) { return new Rectangle(66 + i * 33, 0, 33, Height); }
         private Rectangle RectArrow(int i) { return new Rectangle(66 + i * 33, 0, 33, Height); }
         private Rectangle RectWidth { get { return new Rectangle(33, 0, 33, Height); } }
         private Rectangle RectDash { get { return new Rectangle(66, 0, 33, Height); } }
-        private Rectangle RectBold { get { return new Rectangle(0, 0, 24, Height); } }
-        private Rectangle RectItalic { get { return new Rectangle(24, 0, 24, Height); } }
-        private Rectangle RectTextFill { get { return new Rectangle(48, 0, 24, Height); } }
+        private Rectangle RectBold { get { return new Rectangle(28, 0, 18, Height); } }
+        private Rectangle RectItalic { get { return new Rectangle(46, 0, 18, Height); } }
+        private Rectangle RectTextFill { get { return new Rectangle(64, 0, 18, Height); } }
 
         private Rectangle RectPalette
         {
@@ -304,7 +305,7 @@ namespace SnapPin
             {
                 if (_kind == EditorOptionsKind.Shape) return new Rectangle(264, 0, 162, Height);
                 if (_kind == EditorOptionsKind.Arrow) return new Rectangle(165, 0, 162, Height);
-                if (_kind == EditorOptionsKind.Text) return new Rectangle(264, 0, 162, Height);
+                if (_kind == EditorOptionsKind.Text) return new Rectangle(267, 0, 162, Height);
                 return new Rectangle(132, 0, 162, Height);
             }
         }
@@ -367,6 +368,7 @@ namespace SnapPin
                     g.DrawPath(border, path);
             }
 
+            DrawBrushDot(g, RectDot);
             DrawColorButton(g, RectColor);
             if (_kind == EditorOptionsKind.Shape)
             {
@@ -394,6 +396,37 @@ namespace SnapPin
 
             DrawPalette(g);
             DrawSeparators(g);
+        }
+
+        private void DrawBrushDot(Graphics g, Rectangle r)
+        {
+            FillActive(g, Inset(r));
+
+            int value;
+            int d;
+            if (_kind == EditorOptionsKind.Text)
+            {
+                value = (int)Math.Round(_fontSize);
+                int min = 8;
+                int max = 96;
+                float t = (float)(value - min) / Math.Max(1, max - min);
+                if (t < 0f) t = 0f;
+                if (t > 1f) t = 1f;
+                d = 5 + (int)Math.Round(t * 13f);
+            }
+            else
+            {
+                value = _width;
+                d = Math.Min(18, 4 + value);
+            }
+
+            int cx = r.X + r.Width / 2;
+            int cy = r.Y + r.Height / 2;
+
+            using (SolidBrush dot = new SolidBrush(Color.White))
+                g.FillEllipse(dot, cx - d / 2, cy - d / 2, d, d);
+            using (Pen edge = new Pen(Color.FromArgb(90, 255, 255, 255), 1f))
+                g.DrawEllipse(edge, cx - d / 2, cy - d / 2, d, d);
         }
 
         private void DrawColorButton(Graphics g, Rectangle r)
@@ -522,13 +555,14 @@ namespace SnapPin
             else if (_hover == ZoneItalic && text == "I") FillHover(g, box);
             else if (_hover == ZoneTextFill && text == "A") FillHover(g, box);
 
+            int tx = r.Width <= 20 ? r.X + 5 : r.X + 8;
             using (Font f = new Font("Arial", 13f, style, GraphicsUnit.Pixel))
             using (SolidBrush b = new SolidBrush(active ? Color.White : IconColor))
-                g.DrawString(text, f, b, r.X + 8, r.Y + 8);
+                g.DrawString(text, f, b, tx, r.Y + 8);
             if (text == "A")
             {
                 using (Pen p = new Pen(active ? Color.White : IconColor, 2f))
-                    g.DrawLine(p, r.X + 9, r.Y + 25, r.X + 19, r.Y + 25);
+                    g.DrawLine(p, r.X + 6, r.Y + 25, r.X + 14, r.Y + 25);
             }
         }
 
@@ -567,8 +601,8 @@ namespace SnapPin
                 }
                 else if (_kind == EditorOptionsKind.Text)
                 {
-                    g.DrawLine(p, 72, 6, 72, Height - 7);
-                    g.DrawLine(p, 264, 5, 264, Height - 6);
+                    g.DrawLine(p, 82, 6, 82, Height - 7);
+                    g.DrawLine(p, 267, 5, 267, Height - 6);
                 }
                 else if (_kind != EditorOptionsKind.None)
                 {

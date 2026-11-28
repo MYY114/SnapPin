@@ -1001,6 +1001,7 @@ namespace SnapPin
             {
                 _optionsBar.Visible = false;
                 PositionToolbar();
+                Invalidate();
                 return;
             }
 
@@ -1009,6 +1010,7 @@ namespace SnapPin
             _optionsBar.Visible = true;
             _optionsBar.BringToFront();
             PositionToolbar();
+            Invalidate();
         }
 
         private void UpdateOptionsBarState()

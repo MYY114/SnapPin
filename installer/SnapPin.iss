@@ -1,10 +1,10 @@
 ; SnapPin Windows 安装程序
 ; 使用 Inno Setup 6 编译：
 ;   ISCC.exe installer\SnapPin.iss
-; 产物默认输出到 dist\SnapPin-Setup-1.5.1.exe
+; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "1.5.1"
+#define AppVersion "1.5.2"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 
