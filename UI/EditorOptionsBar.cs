@@ -18,6 +18,14 @@ namespace SnapPin
         Text
     }
 
+    /// <summary>描边线型：实线 / 虚线 / 点线。</summary>
+    internal enum StrokeStyle
+    {
+        Solid,
+        Dash,
+        Dot
+    }
+
     /// <summary>主工具条下方的二级选项条，随当前工具切换内容。</summary>
     internal sealed class EditorOptionsBar : Control
     {
@@ -49,6 +57,8 @@ namespace SnapPin
         private const int ZoneTextFill = 106;
         private const int ZoneMarkerMode = 107;
         private const int ZonePenMode = 108;
+        private const int ZoneBrushDot = 109;
+        private const int ZoneTextOutline = 110;
         private const int ZoneShapeBase = 120;
         private const int ZoneArrowBase = 130;
         private const int ZonePaletteBase = 150;
@@ -58,11 +68,12 @@ namespace SnapPin
         private EditorTool _arrowTool = EditorTool.Arrow;
         private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
         private int _width = 3;
-        private bool _dash;
+        private StrokeStyle _strokeStyle = StrokeStyle.Solid;
         private bool _shapeFill;
         private bool _bold;
         private bool _italic;
         private bool _textFill;
+        private bool _textOutline;
         private bool _markerBrushMode;
         private bool _penLineMode;
         private bool _attachedTop;
@@ -81,12 +92,13 @@ namespace SnapPin
         public event Action<Color> ColorPicked;
         public event Action<int> WidthPicked;
         public event Action<bool> FillToggled;
-        public event Action<bool> DashToggled;
+        public event Action<StrokeStyle> StrokeStyleToggled;
         public event Action<bool> BoldToggled;
         public event Action<bool> ItalicToggled;
         public event Action<string> FontFamilyPicked;
         public event Action<float> FontSizePicked;
         public event Action<bool> TextFillToggled;
+        public event Action<bool> TextOutlineToggled;
         public event Action<bool> MarkerBrushToggled;
         public event Action<bool> PenLineToggled;
         public event Action<int> WheelStep;
@@ -94,7 +106,9 @@ namespace SnapPin
         public EditorOptionsBar()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.Selectable, true);
+            TabStop = true;
             BackColor = BarBack;
             Size = new Size(PreferredWidth, BarHeight);
             _tip.InitialDelay = 300;
@@ -190,10 +204,10 @@ namespace SnapPin
             set { if (_width != value) { _width = value; Invalidate(); } }
         }
 
-        public bool Dash
+        public StrokeStyle LineStyle
         {
-            get { return _dash; }
-            set { if (_dash != value) { _dash = value; Invalidate(); } }
+            get { return _strokeStyle; }
+            set { if (_strokeStyle != value) { _strokeStyle = value; Invalidate(); } }
         }
 
         public bool ShapeFill
@@ -218,6 +232,12 @@ namespace SnapPin
         {
             get { return _textFill; }
             set { if (_textFill != value) { _textFill = value; Invalidate(); } }
+        }
+
+        public bool TextOutline
+        {
+            get { return _textOutline; }
+            set { if (_textOutline != value) { _textOutline = value; Invalidate(); } }
         }
 
         public bool MarkerBrushMode
@@ -303,8 +323,8 @@ namespace SnapPin
         private void UpdateComboBounds()
         {
             if (_fontBox == null || _sizeBox == null) return;
-            _fontBox.Bounds = new Rectangle(84, 4, 104, 25);
-            _sizeBox.Bounds = new Rectangle(190, 4, 44, 25);
+            _fontBox.Bounds = new Rectangle(84, 4, 86, 25);
+            _sizeBox.Bounds = new Rectangle(172, 4, 44, 25);
         }
 
         protected override void OnResize(EventArgs e)
@@ -324,17 +344,19 @@ namespace SnapPin
         private Rectangle RectDot { get { return new Rectangle(0, 0, 28, Height); } }
         private Rectangle RectColor { get { return new Rectangle(RectPalette.X - 33, 0, 33, Height); } }
         private Rectangle RectFill { get { return new Rectangle(33, 0, 33, Height); } }
-        private Rectangle RectShape(int i) { return new Rectangle(66 + i * 33, 0, 33, Height); }
+        private Rectangle RectShape(int i) { return new Rectangle(66 + i * 30, 0, 30, Height); }
         private Rectangle RectArrow(int i) { return new Rectangle(66 + i * 33, 0, 33, Height); }
         private Rectangle RectWidth { get { return new Rectangle(33, 0, 33, Height); } }
         private Rectangle RectDash
         {
             get
             {
+                if (_kind == EditorOptionsKind.Shape)
+                    return new Rectangle(216, 0, 33, Height);
                 if (_kind == EditorOptionsKind.Marker || _kind == EditorOptionsKind.Pen)
                     return new Rectangle(99, 0, 33, Height);
                 if (_kind == EditorOptionsKind.Arrow)
-                    return new Rectangle(132, 0, 33, Height);
+                    return new Rectangle(198, 0, 33, Height);
                 return new Rectangle(66, 0, 33, Height);
             }
         }
@@ -343,14 +365,15 @@ namespace SnapPin
         private Rectangle RectBold { get { return new Rectangle(28, 0, 18, Height); } }
         private Rectangle RectItalic { get { return new Rectangle(46, 0, 18, Height); } }
         private Rectangle RectTextFill { get { return new Rectangle(64, 0, 18, Height); } }
+        private Rectangle RectTextOutline { get { return new Rectangle(219, 0, 33, Height); } }
 
         private Rectangle RectPalette
         {
             get
             {
-                if (_kind == EditorOptionsKind.Shape) return new Rectangle(264, 0, 162, Height);
-                if (_kind == EditorOptionsKind.Arrow) return new Rectangle(198, 0, 162, Height);
-                if (_kind == EditorOptionsKind.Text) return new Rectangle(267, 0, 162, Height);
+                if (_kind == EditorOptionsKind.Shape) return new Rectangle(282, 0, 144, Height);
+                if (_kind == EditorOptionsKind.Arrow) return new Rectangle(264, 0, 162, Height);
+                if (_kind == EditorOptionsKind.Text) return new Rectangle(285, 0, 144, Height);
                 if (_kind == EditorOptionsKind.Marker || _kind == EditorOptionsKind.Pen)
                     return new Rectangle(165, 0, 162, Height);
                 return new Rectangle(132, 0, 162, Height);
@@ -362,22 +385,27 @@ namespace SnapPin
             Rectangle p = RectPalette;
             int col = i % 9;
             int row = i / 9;
+            if (_kind == EditorOptionsKind.Shape || _kind == EditorOptionsKind.Text)
+                return new Rectangle(p.X + col * 16 + 1, 2 + row * 16, 15, 14);
             return new Rectangle(p.X + col * 18 + 1, 2 + row * 16, 16, 14);
         }
 
         private int ZoneAt(Point p)
         {
+            if (_kind != EditorOptionsKind.None && _kind != EditorOptionsKind.Text && RectDot.Contains(p))
+                return ZoneBrushDot;
             if (RectColor.Contains(p)) return ZoneColor;
             if (_kind == EditorOptionsKind.Shape)
             {
                 if (RectFill.Contains(p)) return ZoneFill;
                 for (int i = 0; i < 5; i++)
                     if (RectShape(i).Contains(p)) return ZoneShapeBase + i;
+                if (RectDash.Contains(p)) return ZoneDash;
             }
             else if (_kind == EditorOptionsKind.Arrow)
             {
                 if (RectWidth.Contains(p)) return ZoneWidth;
-                for (int i = 0; i < 2; i++)
+                for (int i = 0; i < 4; i++)
                     if (RectArrow(i).Contains(p)) return ZoneArrowBase + i;
                 if (RectDash.Contains(p)) return ZoneDash;
             }
@@ -386,6 +414,7 @@ namespace SnapPin
                 if (RectBold.Contains(p)) return ZoneBold;
                 if (RectItalic.Contains(p)) return ZoneItalic;
                 if (RectTextFill.Contains(p)) return ZoneTextFill;
+                if (RectTextOutline.Contains(p)) return ZoneTextOutline;
             }
             else if (_kind == EditorOptionsKind.Marker)
             {
@@ -436,12 +465,15 @@ namespace SnapPin
                 DrawToggle(g, RectFill, _shapeFill, "填充");
                 for (int i = 0; i < 5; i++)
                     DrawShapeButton(g, RectShape(i), i, _shapeTool);
+                DrawDashButton(g, RectDash);
             }
             else if (_kind == EditorOptionsKind.Arrow)
             {
                 DrawWidthButton(g, RectWidth);
-                DrawArrowButton(g, RectArrow(0), false);
-                DrawArrowButton(g, RectArrow(1), true);
+                DrawArrowButton(g, RectArrow(0), 0);
+                DrawArrowButton(g, RectArrow(1), 1);
+                DrawArrowButton(g, RectArrow(2), 2);
+                DrawArrowButton(g, RectArrow(3), 3);
                 DrawDashButton(g, RectDash);
             }
             else if (_kind == EditorOptionsKind.Text)
@@ -449,6 +481,7 @@ namespace SnapPin
                 DrawTextToggle(g, RectBold, "B", _bold, FontStyle.Bold, false);
                 DrawTextToggle(g, RectItalic, "I", _italic, FontStyle.Italic, true);
                 DrawTextToggle(g, RectTextFill, "A", _textFill, FontStyle.Bold, false);
+                DrawTextOutlineButton(g, RectTextOutline);
             }
             else if (_kind == EditorOptionsKind.Marker)
             {
@@ -576,20 +609,39 @@ namespace SnapPin
             }
         }
 
-        private void DrawArrowButton(Graphics g, Rectangle r, bool both)
+        private void DrawArrowButton(Graphics g, Rectangle r, int mode)
         {
-            int index = both ? 1 : 0;
-            bool active = _arrowTool == (both ? EditorTool.DoubleArrow : EditorTool.Arrow);
+            EditorTool target = mode == 1 ? EditorTool.DoubleArrow :
+                                mode == 2 ? EditorTool.ReverseArrow :
+                                mode == 3 ? EditorTool.CurvedArrow : EditorTool.Arrow;
+            bool active = _arrowTool == target;
             Rectangle box = Inset(r);
             if (active) FillActive(g, box);
-            else if (_hover == ZoneArrowBase + index) FillHover(g, box);
+            else if (_hover == ZoneArrowBase + mode) FillHover(g, box);
 
             Color c = active ? Color.White : IconColor;
             using (Pen p = new Pen(c, 1.4f))
             {
-                g.DrawLine(p, r.X + 8, r.Y + 22, r.X + 22, r.Y + 11);
-                DrawHead(g, p, new PointF(r.X + 23, r.Y + 10), -0.7f, 6f);
-                if (both) DrawHead(g, p, new PointF(r.X + 8, r.Y + 22), 2.44f, 6f);
+                if (mode == 3)
+                {
+                    PointF start = new PointF(r.X + 8, r.Y + 22);
+                    PointF c1 = new PointF(r.X + 8, r.Y + 12);
+                    PointF c2 = new PointF(r.X + 18, r.Y + 11);
+                    PointF end = new PointF(r.X + 24, r.Y + 13);
+                    using (GraphicsPath path = new GraphicsPath())
+                    {
+                        path.AddBezier(start, c1, c2, end);
+                        g.DrawPath(p, path);
+                    }
+                    DrawHead(g, p, end, (float)Math.Atan2(end.Y - c2.Y, end.X - c2.X), 6f);
+                }
+                else
+                {
+                    g.DrawLine(p, r.X + 8, r.Y + 22, r.X + 22, r.Y + 11);
+                    if (mode != 2) DrawHead(g, p, new PointF(r.X + 23, r.Y + 10), -0.7f, 6f);
+                    if (mode == 1) DrawHead(g, p, new PointF(r.X + 8, r.Y + 22), 2.44f, 6f);
+                    if (mode == 2) DrawHead(g, p, new PointF(r.X + 7, r.Y + 23), 2.44f, 6f);
+                }
             }
         }
 
@@ -621,13 +673,16 @@ namespace SnapPin
 
         private void DrawDashButton(Graphics g, Rectangle r)
         {
+            bool active = _strokeStyle != StrokeStyle.Solid;
             Rectangle box = Inset(r);
-            if (_dash) FillActive(g, box);
+            if (active) FillActive(g, box);
             else if (_hover == ZoneDash) FillHover(g, box);
-            Color c = _dash ? Color.White : IconColor;
+            Color c = active ? Color.White : IconColor;
             using (Pen p = new Pen(c, 1.5f))
             {
-                p.DashStyle = DashStyle.Dash;
+                p.DashCap = DashCap.Round;
+                if (_strokeStyle == StrokeStyle.Dash) p.DashStyle = DashStyle.Dash;
+                else if (_strokeStyle == StrokeStyle.Dot) p.DashStyle = DashStyle.Dot;
                 g.DrawLine(p, r.X + 6, r.Y + 17, r.X + 26, r.Y + 17);
             }
         }
@@ -698,6 +753,26 @@ namespace SnapPin
             }
         }
 
+        private void DrawTextOutlineButton(Graphics g, Rectangle r)
+        {
+            Rectangle box = Inset(r);
+            if (_textOutline) FillActive(g, box);
+            else if (_hover == ZoneTextOutline) FillHover(g, box);
+
+            Color c = _textOutline ? Color.White : IconColor;
+            Rectangle frame = new Rectangle(r.X + 7, r.Y + 8, 19, 18);
+            using (Pen p = new Pen(c, 1.2f))
+                g.DrawRectangle(p, frame);
+            using (Font f = new Font("Arial", 10.5f, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (SolidBrush b = new SolidBrush(c))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString("A", f, b, frame, sf);
+            }
+        }
+
         private void DrawPalette(Graphics g)
         {
             Rectangle p = RectPalette;
@@ -724,17 +799,17 @@ namespace SnapPin
                 if (_kind == EditorOptionsKind.Shape)
                 {
                     g.DrawLine(p, 66, 6, 66, Height - 7);
-                    g.DrawLine(p, 264, 5, 264, Height - 6);
+                    g.DrawLine(p, 282, 5, 282, Height - 6);
                 }
                 else if (_kind == EditorOptionsKind.Arrow)
                 {
                     g.DrawLine(p, 66, 6, 66, Height - 7);
-                    g.DrawLine(p, 198, 5, 198, Height - 6);
+                    g.DrawLine(p, 264, 5, 264, Height - 6);
                 }
                 else if (_kind == EditorOptionsKind.Text)
                 {
                     g.DrawLine(p, 82, 6, 82, Height - 7);
-                    g.DrawLine(p, 267, 5, 267, Height - 6);
+                    g.DrawLine(p, 285, 5, 285, Height - 6);
                 }
                 else if (_kind == EditorOptionsKind.Marker || _kind == EditorOptionsKind.Pen)
                 {
@@ -811,6 +886,12 @@ namespace SnapPin
             }
         }
 
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (!Focused) Focus();
+        }
+
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
@@ -860,13 +941,18 @@ namespace SnapPin
             {
                 if (FillToggled != null) FillToggled(!_shapeFill);
             }
+            else if (zone == ZoneBrushDot)
+            {
+                ShowWidthMenu(RectDot);
+            }
             else if (zone == ZoneWidth)
             {
                 ShowWidthMenu(RectWidth);
             }
             else if (zone == ZoneDash)
             {
-                if (DashToggled != null) DashToggled(!_dash);
+                StrokeStyle next = (StrokeStyle)(((int)_strokeStyle + 1) % 3);
+                if (StrokeStyleToggled != null) StrokeStyleToggled(next);
             }
             else if (zone == ZoneMarkerMode)
             {
@@ -888,14 +974,23 @@ namespace SnapPin
             {
                 if (TextFillToggled != null) TextFillToggled(!_textFill);
             }
+            else if (zone == ZoneTextOutline)
+            {
+                if (TextOutlineToggled != null) TextOutlineToggled(!_textOutline);
+            }
             else if (zone >= ZoneShapeBase && zone < ZoneShapeBase + 5)
             {
                 if (ShapePicked != null) ShapePicked(ShapeAt(zone - ZoneShapeBase));
             }
-            else if (zone >= ZoneArrowBase && zone < ZoneArrowBase + 2)
+            else if (zone >= ZoneArrowBase && zone < ZoneArrowBase + 4)
             {
                 if (ArrowPicked != null)
-                    ArrowPicked(zone == ZoneArrowBase ? EditorTool.Arrow : EditorTool.DoubleArrow);
+                {
+                    int index = zone - ZoneArrowBase;
+                    ArrowPicked(index == 0 ? EditorTool.Arrow :
+                        index == 1 ? EditorTool.DoubleArrow :
+                        index == 2 ? EditorTool.ReverseArrow : EditorTool.CurvedArrow);
+                }
             }
             else if (zone >= ZonePaletteBase && zone < ZonePaletteBase + Palette.Length)
             {
@@ -931,9 +1026,10 @@ namespace SnapPin
         private string TipFor(int zone)
         {
             if (zone == ZoneColor) return "更多颜色";
+            if (zone == ZoneBrushDot) return "线宽（点击选择）";
             if (zone == ZoneFill) return "填充形状";
             if (zone == ZoneWidth) return "笔刷 / 线宽（滚轮也能调）";
-            if (zone == ZoneDash) return "虚线描边";
+            if (zone == ZoneDash) return "线型：实线 / 虚线 / 点线（点击循环）";
             if (zone == ZoneMarkerMode)
                 return _markerBrushMode ? "当前：画笔模式（点击切换为折线）" : "当前：折线模式（点击切换为画笔）";
             if (zone == ZonePenMode)
@@ -941,8 +1037,12 @@ namespace SnapPin
             if (zone == ZoneBold) return "文字加粗";
             if (zone == ZoneItalic) return "文字斜体";
             if (zone == ZoneTextFill) return "文字底色";
+            if (zone == ZoneTextOutline) return "文字描边（白边 / 黑边自动反差）";
             if (zone >= ZoneShapeBase && zone < ZoneShapeBase + 5) return "形状类型";
-            if (zone >= ZoneArrowBase && zone < ZoneArrowBase + 2) return "箭头类型";
+            if (zone >= ZoneArrowBase && zone < ZoneArrowBase + 4)
+                return zone == ZoneArrowBase ? "单向箭头" :
+                    zone == ZoneArrowBase + 1 ? "双向箭头" :
+                    zone == ZoneArrowBase + 2 ? "反向箭头" : "曲线箭头";
             if (zone >= ZonePaletteBase) return "颜色";
             return "";
         }

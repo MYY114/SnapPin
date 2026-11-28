@@ -57,7 +57,9 @@ namespace SnapPin
         public EditorToolbar()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.Selectable, true);
+            TabStop = true;
             BackColor = BarBack;
             Size = new Size(PreferredWidth, BarHeight);
             _tip.InitialDelay = 350;
@@ -125,6 +127,8 @@ namespace SnapPin
                     return IconShape;
                 case EditorTool.Arrow:
                 case EditorTool.DoubleArrow:
+                case EditorTool.ReverseArrow:
+                case EditorTool.CurvedArrow:
                     return IconArrow;
                 case EditorTool.Pen:
                     return IconPen;
@@ -291,10 +295,15 @@ namespace SnapPin
             }
         }
 
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (!Focused) Focus();
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            base.OnMouseMove(e);
-            bool dot = DotRect.Contains(e.Location);
+            base.OnMouseMove(e);            bool dot = DotRect.Contains(e.Location);
             int hit = dot ? -1 : HitButton(e.Location);
 
             if (hit != _hover || dot != _dotHover)

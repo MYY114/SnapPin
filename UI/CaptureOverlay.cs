@@ -52,12 +52,15 @@ namespace SnapPin
         private EditorTool _arrowTool = EditorTool.Arrow;
         private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
         private int _width = 3;
-        private bool _dash;
-        private bool _arrowDash;
-        private bool _markerDash;
-        private bool _penDash;
+        private StrokeStyle _shapeStroke = StrokeStyle.Solid;
+        private StrokeStyle _arrowStroke = StrokeStyle.Solid;
+        private StrokeStyle _markerStroke = StrokeStyle.Solid;
+        private StrokeStyle _penStroke = StrokeStyle.Solid;
+        private readonly Dictionary<EditorTool, Color> _inkByTool = new Dictionary<EditorTool, Color>();
+        private EditorTool _inkTool = EditorTool.Rect;
         private bool _shapeFill;
         private bool _textFill;
+        private bool _textOutline;
         private bool _textBold;
         private bool _textItalic;
         private string _fontFamily = "Microsoft YaHei UI";
@@ -835,6 +838,8 @@ namespace SnapPin
             options.ColorPicked += delegate(Color color)
             {
                 _ink = color;
+                _inkByTool[_tool] = color;
+                _inkTool = _tool;
                 UpdateToolButtons();
                 UpdateOptionsBarState();
                 Invalidate();
@@ -852,9 +857,9 @@ namespace SnapPin
                 UpdateOptionsBarState();
                 Invalidate();
             };
-            options.DashToggled += delegate(bool dash)
+            options.StrokeStyleToggled += delegate(StrokeStyle style)
             {
-                SetDash(dash);
+                SetStroke(style);
                 UpdateOptionsBarState();
                 Invalidate();
             };
@@ -873,6 +878,12 @@ namespace SnapPin
             options.TextFillToggled += delegate(bool fill)
             {
                 _textFill = fill;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
+            options.TextOutlineToggled += delegate(bool outline)
+            {
+                _textOutline = outline;
                 UpdateOptionsBarState();
                 Invalidate();
             };
@@ -999,6 +1010,7 @@ namespace SnapPin
         private void UpdateToolButtons()
         {
             if (_toolbar == null) return;
+            SyncInkForTool();
             _toolbar.ActiveTool = _tool;
             _toolbar.Ink = _ink;
             _toolbar.CanUndo = _editUndo.Count > 0;
@@ -1019,6 +1031,8 @@ namespace SnapPin
                     return EditorOptionsKind.Shape;
                 case EditorTool.Arrow:
                 case EditorTool.DoubleArrow:
+                case EditorTool.ReverseArrow:
+                case EditorTool.CurvedArrow:
                     return EditorOptionsKind.Arrow;
                 case EditorTool.Pen: return EditorOptionsKind.Pen;
                 case EditorTool.Highlight: return EditorOptionsKind.Marker;
@@ -1029,20 +1043,41 @@ namespace SnapPin
             }
         }
 
-        private bool DashForTool(EditorTool tool)
+        private StrokeStyle StrokeForTool(EditorTool tool)
         {
-            if (tool == EditorTool.Highlight) return _markerDash;
-            if (tool == EditorTool.Pen) return _penDash;
-            if (tool == EditorTool.Arrow || tool == EditorTool.DoubleArrow) return _arrowDash;
-            return _dash;
+            if (tool == EditorTool.Highlight) return _markerStroke;
+            if (tool == EditorTool.Pen) return _penStroke;
+            if (tool == EditorTool.Arrow || tool == EditorTool.DoubleArrow ||
+                tool == EditorTool.ReverseArrow || tool == EditorTool.CurvedArrow)
+                return _arrowStroke;
+            return _shapeStroke;
         }
 
-        private void SetDash(bool value)
+        private void SetStroke(StrokeStyle style)
         {
-            if (_tool == EditorTool.Highlight) _markerDash = value;
-            else if (_tool == EditorTool.Pen) _penDash = value;
-            else if (_tool == EditorTool.Arrow || _tool == EditorTool.DoubleArrow) _arrowDash = value;
-            else _dash = value;
+            if (_tool == EditorTool.Highlight) _markerStroke = style;
+            else if (_tool == EditorTool.Pen) _penStroke = style;
+            else if (_tool == EditorTool.Arrow || _tool == EditorTool.DoubleArrow ||
+                     _tool == EditorTool.ReverseArrow || _tool == EditorTool.CurvedArrow)
+                _arrowStroke = style;
+            else _shapeStroke = style;
+        }
+
+        private static void ApplyStroke(Pen pen, StrokeStyle style)
+        {
+            pen.DashCap = DashCap.Round;
+            if (style == StrokeStyle.Dash) pen.DashStyle = DashStyle.Dash;
+            else if (style == StrokeStyle.Dot) pen.DashStyle = DashStyle.Dot;
+        }
+
+        /// <summary>切换工具时保存上一个工具的颜色，并恢复目标工具记住的颜色。</summary>
+        private void SyncInkForTool()
+        {
+            if (_inkTool == _tool) return;
+            _inkByTool[_inkTool] = _ink;
+            Color saved;
+            if (_inkByTool.TryGetValue(_tool, out saved)) _ink = saved;
+            _inkTool = _tool;
         }
 
         private void ShowOptionsForTool()
@@ -1072,11 +1107,12 @@ namespace SnapPin
             _optionsBar.ArrowTool = _arrowTool;
             _optionsBar.Ink = _ink;
             _optionsBar.StrokeWidth = _width;
-            _optionsBar.Dash = DashForTool(_tool);
+            _optionsBar.LineStyle = StrokeForTool(_tool);
             _optionsBar.ShapeFill = _shapeFill;
             _optionsBar.Bold = _textBold;
             _optionsBar.Italic = _textItalic;
             _optionsBar.TextFill = _textFill;
+            _optionsBar.TextOutline = _textOutline;
             _optionsBar.MarkerBrushMode = _markerBrushMode;
             _optionsBar.PenLineMode = _penLineMode;
             _optionsBar.FontFamilyName = _fontFamily;
@@ -1144,6 +1180,8 @@ namespace SnapPin
                 item.Click += delegate(object s, EventArgs a)
                 {
                     _ink = (Color)((ToolStripMenuItem)s).Tag;
+                    _inkByTool[_tool] = _ink;
+                    _inkTool = _tool;
                     UpdateToolButtons();
                 };
                 menu.Items.Add(item);
@@ -1165,16 +1203,23 @@ namespace SnapPin
             }
             menu.Items.Add(widthRoot);
 
-            ToolStripMenuItem dashItem = new ToolStripMenuItem("虚线描边");
-            dashItem.CheckOnClick = true;
-            dashItem.Checked = DashForTool(_tool);
-            dashItem.CheckedChanged += delegate
+            ToolStripMenuItem strokeRoot = new ToolStripMenuItem("线型");
+            StrokeStyle currentStroke = StrokeForTool(_tool);
+            foreach (StrokeStyle style in new[] { StrokeStyle.Solid, StrokeStyle.Dash, StrokeStyle.Dot })
             {
-                SetDash(dashItem.Checked);
-                UpdateOptionsBarState();
-                Invalidate();
-            };
-            menu.Items.Add(dashItem);
+                ToolStripMenuItem si = new ToolStripMenuItem(
+                    style == StrokeStyle.Solid ? "实线" : style == StrokeStyle.Dash ? "虚线" : "点线");
+                si.Checked = currentStroke == style;
+                si.Tag = style;
+                si.Click += delegate(object s, EventArgs a)
+                {
+                    SetStroke((StrokeStyle)((ToolStripMenuItem)s).Tag);
+                    UpdateOptionsBarState();
+                    Invalidate();
+                };
+                strokeRoot.DropDownItems.Add(si);
+            }
+            menu.Items.Add(strokeRoot);
 
             ToolStripMenuItem fillItem = new ToolStripMenuItem("文字底色");
             fillItem.CheckOnClick = true;
@@ -1214,9 +1259,11 @@ namespace SnapPin
         {
             ShowToolChoice("箭头", new EditorTool[]
             {
-                EditorTool.Arrow, EditorTool.DoubleArrow
+                EditorTool.Arrow, EditorTool.DoubleArrow,
+                EditorTool.ReverseArrow, EditorTool.CurvedArrow
             }, delegate(EditorTool tool)
             {
+                _arrowTool = tool;
                 _tool = tool;
             }, EditorToolbar.IconArrow);
         }
@@ -1305,6 +1352,8 @@ namespace SnapPin
                 case EditorTool.Number: return "序号";
                 case EditorTool.Arrow: return "单向箭头";
                 case EditorTool.DoubleArrow: return "双向箭头";
+                case EditorTool.ReverseArrow: return "反向箭头";
+                case EditorTool.CurvedArrow: return "曲线箭头";
             }
             return tool.ToString();
         }
@@ -1326,7 +1375,8 @@ namespace SnapPin
 
             if (_drawingEdit && (_tool == EditorTool.Rect || _tool == EditorTool.Ellipse ||
                                  _tool == EditorTool.RoundRect || _tool == EditorTool.Arrow ||
-                                 _tool == EditorTool.DoubleArrow || _tool == EditorTool.Line))
+                                 _tool == EditorTool.DoubleArrow || _tool == EditorTool.ReverseArrow ||
+                                 _tool == EditorTool.CurvedArrow || _tool == EditorTool.Line))
             {
                 DrawEditPreview(g);
             }
@@ -1375,7 +1425,12 @@ namespace SnapPin
                         ? (((_ink.R * 0.299 + _ink.G * 0.587 + _ink.B * 0.114) / 255.0) > 0.55
                             ? Color.Black : Color.White)
                         : _ink))
-                    g.DrawString(text, font, brush, origin.X, origin.Y);
+                {
+                    if (_textOutline && !_textFill)
+                        DrawOutlinedText(g, text, font, brush, origin.X, origin.Y);
+                    else
+                        g.DrawString(text, font, brush, origin.X, origin.Y);
+                }
 
                 if (_caretOn)
                 {
@@ -1388,6 +1443,23 @@ namespace SnapPin
                         g.DrawLine(caretPen, caretX, origin.Y, caretX, origin.Y + caretHeight);
                 }
             }
+        }
+
+        private void DrawOutlinedText(Graphics g, string text, Font font, Brush fill, float x, float y)
+        {
+            double lum = (_ink.R * 0.299 + _ink.G * 0.587 + _ink.B * 0.114) / 255.0;
+            Color outline = lum > 0.55 ? Color.Black : Color.White;
+            float o = Math.Min(2.2f, Math.Max(1.2f, _fontSize / 22f));
+            using (SolidBrush edge = new SolidBrush(outline))
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    g.DrawString(text, font, edge, x + dx * o, y + dy * o);
+                }
+            }
+            g.DrawString(text, font, fill, x, y);
         }
 
         private void DrawSelectionHandles(Graphics g)
@@ -1447,7 +1519,7 @@ namespace SnapPin
 
             using (Pen p = new Pen(_ink, _width))
             {
-                if (DashForTool(_tool)) p.DashStyle = DashStyle.Dash;
+                ApplyStroke(p, StrokeForTool(_tool));
                 using (SolidBrush fill = new SolidBrush(_ink))
                 {
                     if (_tool == EditorTool.Rect)
@@ -1470,6 +1542,8 @@ namespace SnapPin
                     }
                     else if (_tool == EditorTool.Arrow) DrawInlineArrow(g, p, a, b, false);
                     else if (_tool == EditorTool.DoubleArrow) DrawInlineArrow(g, p, a, b, true);
+                    else if (_tool == EditorTool.ReverseArrow) DrawInlineArrow(g, p, b, a, false);
+                    else if (_tool == EditorTool.CurvedArrow) DrawInlineCurvedArrow(g, p, a, b);
                     else if (_tool == EditorTool.Line) g.DrawLine(p, a, b);
                 }
             }
@@ -1736,7 +1810,7 @@ namespace SnapPin
                 using (Pen pen = new Pen(_ink, _width))
                 using (SolidBrush fill = new SolidBrush(_ink))
                 {
-                    if (DashForTool(_tool)) pen.DashStyle = DashStyle.Dash;
+                    ApplyStroke(pen, StrokeForTool(_tool));
 
                     Rectangle rect = new Rectangle(
                         Math.Min(_p1.X, _p2.X), Math.Min(_p1.Y, _p2.Y),
@@ -1764,6 +1838,10 @@ namespace SnapPin
                         DrawInlineArrow(g, pen, _p1, _p2, false);
                     else if (_tool == EditorTool.DoubleArrow)
                         DrawInlineArrow(g, pen, _p1, _p2, true);
+                    else if (_tool == EditorTool.ReverseArrow)
+                        DrawInlineArrow(g, pen, _p2, _p1, false);
+                    else if (_tool == EditorTool.CurvedArrow)
+                        DrawInlineCurvedArrow(g, pen, _p1, _p2);
                     else if (_tool == EditorTool.Line)
                         g.DrawLine(pen, _p1, _p2);
                 }
@@ -1967,7 +2045,7 @@ namespace SnapPin
                     p.StartCap = LineCap.Round;
                     p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
-                    if (_penDash) p.DashStyle = DashStyle.Dash;
+                    ApplyStroke(p, _penStroke);
                     if (a == b)
                     {
                         float r = _width / 2f;
@@ -2014,7 +2092,7 @@ namespace SnapPin
                     p.StartCap = LineCap.Round;
                     p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
-                    if (_markerDash) p.DashStyle = DashStyle.Dash;
+                    ApplyStroke(p, _markerStroke);
                     if (a == b)
                     {
                         float r = HighlightWidth / 2f;
@@ -2117,7 +2195,7 @@ namespace SnapPin
                 p.StartCap = LineCap.Round;
                 p.EndCap = LineCap.Round;
                 p.LineJoin = LineJoin.Round;
-                if (_markerDash) p.DashStyle = DashStyle.Dash;
+                ApplyStroke(p, _markerStroke);
                 if (a != b) g.DrawLine(p, a, b);
             }
 
@@ -2141,7 +2219,7 @@ namespace SnapPin
                 p.StartCap = LineCap.Round;
                 p.EndCap = LineCap.Round;
                 p.LineJoin = LineJoin.Round;
-                if (_penDash) p.DashStyle = DashStyle.Dash;
+                ApplyStroke(p, _penStroke);
                 if (a != b) g.DrawLine(p, a, b);
             }
 
@@ -2346,9 +2424,14 @@ namespace SnapPin
                 }
                 else
                 {
-                    // 不加投影，保持和 Snipaste 一样干净的文字。
+                    // 不加投影；可选反差描边，保持文字在复杂背景上可读。
                     using (SolidBrush brush = new SolidBrush(_ink))
-                        g.DrawString(text, font, brush, _textPos.X, _textPos.Y);
+                    {
+                        if (_textOutline)
+                            DrawOutlinedText(g, text, font, brush, _textPos.X, _textPos.Y);
+                        else
+                            g.DrawString(text, font, brush, _textPos.X, _textPos.Y);
+                    }
                 }
             }
             Invalidate();
@@ -2575,6 +2658,21 @@ namespace SnapPin
             g.DrawLine(p, a, b);
             DrawInlineHead(g, p, b, angle, len, spread);
             if (both) DrawInlineHead(g, p, a, angle + Math.PI, len, spread);
+        }
+
+        private static void DrawInlineCurvedArrow(Graphics g, Pen p, PointF a, PointF b)
+        {
+            float dx = b.X - a.X;
+            float dy = b.Y - a.Y;
+            PointF c1 = new PointF(a.X + dx * 0.28f - dy * 0.34f, a.Y + dy * 0.28f + dx * 0.34f);
+            PointF c2 = new PointF(a.X + dx * 0.72f - dy * 0.34f, a.Y + dy * 0.72f + dx * 0.34f);
+            using (GraphicsPath path = new GraphicsPath())
+            {
+                path.AddBezier(a, c1, c2, b);
+                g.DrawPath(p, path);
+            }
+            float len = 10f + p.Width * 3f;
+            DrawInlineHead(g, p, b, (float)Math.Atan2(b.Y - c2.Y, b.X - c2.X), len, 0.42f);
         }
 
         private static void DrawInlineHead(Graphics g, Pen p, PointF tip, double angle, float len, float spread)

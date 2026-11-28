@@ -16,6 +16,8 @@ namespace SnapPin
         RoundRect,
         Arrow,
         DoubleArrow,
+        ReverseArrow,
+        CurvedArrow,
         Line,
         Pen,
         Text,
