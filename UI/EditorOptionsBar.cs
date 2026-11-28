@@ -47,6 +47,7 @@ namespace SnapPin
         private const int ZoneBold = 104;
         private const int ZoneItalic = 105;
         private const int ZoneTextFill = 106;
+        private const int ZoneMarkerMode = 107;
         private const int ZoneShapeBase = 120;
         private const int ZoneArrowBase = 130;
         private const int ZonePaletteBase = 150;
@@ -61,6 +62,7 @@ namespace SnapPin
         private bool _bold;
         private bool _italic;
         private bool _textFill;
+        private bool _markerBrushMode;
         private string _fontFamily = "Microsoft YaHei UI";
         private float _fontSize = 22f;
 
@@ -82,6 +84,7 @@ namespace SnapPin
         public event Action<string> FontFamilyPicked;
         public event Action<float> FontSizePicked;
         public event Action<bool> TextFillToggled;
+        public event Action<bool> MarkerBrushToggled;
         public event Action<int> WheelStep;
 
         public EditorOptionsBar()
@@ -213,6 +216,12 @@ namespace SnapPin
             set { if (_textFill != value) { _textFill = value; Invalidate(); } }
         }
 
+        public bool MarkerBrushMode
+        {
+            get { return _markerBrushMode; }
+            set { if (_markerBrushMode != value) { _markerBrushMode = value; Invalidate(); } }
+        }
+
         public string FontFamilyName
         {
             get { return _fontFamily; }
@@ -295,6 +304,7 @@ namespace SnapPin
         private Rectangle RectArrow(int i) { return new Rectangle(66 + i * 33, 0, 33, Height); }
         private Rectangle RectWidth { get { return new Rectangle(33, 0, 33, Height); } }
         private Rectangle RectDash { get { return new Rectangle(66, 0, 33, Height); } }
+        private Rectangle RectMarkerMode { get { return new Rectangle(66, 0, 33, Height); } }
         private Rectangle RectBold { get { return new Rectangle(28, 0, 18, Height); } }
         private Rectangle RectItalic { get { return new Rectangle(46, 0, 18, Height); } }
         private Rectangle RectTextFill { get { return new Rectangle(64, 0, 18, Height); } }
@@ -342,7 +352,11 @@ namespace SnapPin
             else if (_kind != EditorOptionsKind.None)
             {
                 if (RectWidth.Contains(p)) return ZoneWidth;
-                if (RectDash.Contains(p)) return ZoneDash;
+                if (_kind == EditorOptionsKind.Marker)
+                {
+                    if (RectMarkerMode.Contains(p)) return ZoneMarkerMode;
+                }
+                else if (RectDash.Contains(p)) return ZoneDash;
             }
 
             Rectangle palette = RectPalette;
@@ -387,6 +401,11 @@ namespace SnapPin
                 DrawTextToggle(g, RectBold, "B", _bold, FontStyle.Bold, false);
                 DrawTextToggle(g, RectItalic, "I", _italic, FontStyle.Italic, true);
                 DrawTextToggle(g, RectTextFill, "A", _textFill, FontStyle.Bold, false);
+            }
+            else if (_kind == EditorOptionsKind.Marker)
+            {
+                DrawWidthButton(g, RectWidth);
+                DrawMarkerModeButton(g, RectMarkerMode);
             }
             else if (_kind != EditorOptionsKind.None)
             {
@@ -544,6 +563,43 @@ namespace SnapPin
             {
                 p.DashStyle = DashStyle.Dash;
                 g.DrawLine(p, r.X + 6, r.Y + 17, r.X + 26, r.Y + 17);
+            }
+        }
+
+        private void DrawMarkerModeButton(Graphics g, Rectangle r)
+        {
+            Rectangle box = Inset(r);
+            if (_markerBrushMode) FillActive(g, box);
+            else if (_hover == ZoneMarkerMode) FillHover(g, box);
+            Color c = _markerBrushMode ? Color.White : IconColor;
+
+            using (Pen p = new Pen(c, 1.5f))
+            {
+                p.LineJoin = LineJoin.Round;
+                if (_markerBrushMode)
+                {
+                    // 画笔模式：一条连续的手绘曲线。
+                    using (GraphicsPath path = new GraphicsPath())
+                    {
+                        path.AddBezier(r.X + 6, r.Y + 22, r.X + 10, r.Y + 10,
+                            r.X + 15, r.Y + 25, r.X + 23, r.Y + 12);
+                        p.Width = 1.8f;
+                        g.DrawPath(p, path);
+                    }
+                    g.DrawLine(p, r.X + 22, r.Y + 13, r.X + 25, r.Y + 9);
+                }
+                else
+                {
+                    // 直线模式：两段折线 + 三个锚点。
+                    g.DrawLine(p, r.X + 7, r.Y + 22, r.X + 16, r.Y + 10);
+                    g.DrawLine(p, r.X + 16, r.Y + 10, r.X + 25, r.Y + 20);
+                    using (SolidBrush b = new SolidBrush(c))
+                    {
+                        g.FillEllipse(b, r.X + 5, r.Y + 20, 4, 4);
+                        g.FillEllipse(b, r.X + 14, r.Y + 8, 4, 4);
+                        g.FillEllipse(b, r.X + 23, r.Y + 18, 4, 4);
+                    }
+                }
             }
         }
 
@@ -731,6 +787,10 @@ namespace SnapPin
             {
                 if (DashToggled != null) DashToggled(!_dash);
             }
+            else if (zone == ZoneMarkerMode)
+            {
+                if (MarkerBrushToggled != null) MarkerBrushToggled(!_markerBrushMode);
+            }
             else if (zone == ZoneBold)
             {
                 if (BoldToggled != null) BoldToggled(!_bold);
@@ -783,12 +843,14 @@ namespace SnapPin
             menu.Show(this, new Point(anchor.Left, anchor.Bottom));
         }
 
-        private static string TipFor(int zone)
+        private string TipFor(int zone)
         {
             if (zone == ZoneColor) return "更多颜色";
             if (zone == ZoneFill) return "填充形状";
             if (zone == ZoneWidth) return "笔刷 / 线宽（滚轮也能调）";
             if (zone == ZoneDash) return "虚线描边";
+            if (zone == ZoneMarkerMode)
+                return _markerBrushMode ? "当前：画笔模式（点击切换为直线）" : "当前：直线模式（点击切换为画笔）";
             if (zone == ZoneBold) return "文字加粗";
             if (zone == ZoneItalic) return "文字斜体";
             if (zone == ZoneTextFill) return "文字底色";

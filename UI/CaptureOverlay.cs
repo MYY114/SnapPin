@@ -68,6 +68,12 @@ namespace SnapPin
         private Point _p2;
         private Point _last;
         private int _numberNext = 1;
+        private bool _markerBrushMode;
+        private bool _markerLineActive;
+        private bool _markerLineStarted;
+        private Point _markerLineAnchor;
+        private Point _markerLineCurrent;
+        private Bitmap _markerLayer;
         private readonly List<Bitmap> _editUndo = new List<Bitmap>();
         private readonly List<Bitmap> _editRedo = new List<Bitmap>();
         private EditorToolbar _toolbar;
@@ -732,6 +738,8 @@ namespace SnapPin
 
             if (_work != null) _work.Dispose();
             if (_base != null) _base.Dispose();
+            DisposeMarkerLayer();
+            ResetMarkerLineState();
             _work = _screen.Clone(r, PixelFormat.Format32bppArgb);
             _base = _screen.Clone(r, PixelFormat.Format32bppArgb);
             _sel = r;
@@ -760,6 +768,8 @@ namespace SnapPin
             RemoveTextInput(false);
             _editing = false;
             _drawingEdit = false;
+            DisposeMarkerLayer();
+            ResetMarkerLineState();
             if (_toolbar != null) _toolbar.Visible = false;
             if (_optionsBar != null) _optionsBar.Visible = false;
             if (_work != null)
@@ -867,6 +877,13 @@ namespace SnapPin
                 UpdateOptionsBarState();
                 Invalidate();
             };
+            options.MarkerBrushToggled += delegate(bool brush)
+            {
+                EndMarkerInteraction();
+                _markerBrushMode = brush;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
             options.WheelStep += delegate(int step) { AdjustBrush(step); };
 
             _optionsBar = options;
@@ -878,6 +895,7 @@ namespace SnapPin
         private void OnToolbarCommand(int index)
         {
             if (_textInput != null) CommitText();
+            EndMarkerInteraction();
 
             switch (index)
             {
@@ -1025,6 +1043,7 @@ namespace SnapPin
             _optionsBar.Bold = _textBold;
             _optionsBar.Italic = _textItalic;
             _optionsBar.TextFill = _textFill;
+            _optionsBar.MarkerBrushMode = _markerBrushMode;
             _optionsBar.FontFamilyName = _fontFamily;
             _optionsBar.FontSize = _fontSize;
         }
@@ -1251,6 +1270,8 @@ namespace SnapPin
                 g.FillRectangle(dim, ClientRectangle);
 
             g.DrawImageUnscaled(_work, _sel.Location);
+            if (_markerLayer != null)
+                DrawMarkerLayerAt(g, new Rectangle(_sel.X, _sel.Y, _work.Width, _work.Height), 80f / 255f);
 
             using (Pen border = new Pen(Accent, 1f))
                 g.DrawRectangle(border, _sel.X, _sel.Y, _sel.Width - 1, _sel.Height - 1);
@@ -1264,6 +1285,8 @@ namespace SnapPin
             {
                 DrawEditPreview(g);
             }
+
+            DrawMarkerLinePreview(g);
 
             if (_textInput != null)
                 DrawTextEditor(g);
@@ -1428,12 +1451,14 @@ namespace SnapPin
             if (hit < 0) hit = HitEdge(e.Location);
             if (hit >= 0)
             {
+                EndMarkerInteraction();
                 BeginEditResize(hit, e.Location);
                 return;
             }
 
             if (!_sel.Contains(e.Location))
             {
+                EndMarkerInteraction();
                 ResizeSelectionByClick(e.Location);
                 return;
             }
@@ -1455,6 +1480,37 @@ namespace SnapPin
                 return;
             }
 
+            if (_tool == EditorTool.Highlight)
+            {
+                if (!_markerBrushMode)
+                {
+                    // 默认直线/折线模式：第一次单击落锚点，之后每次点击或拖动都从锚点连线。
+                    if (!_markerLineActive)
+                    {
+                        _markerLineActive = true;
+                        _markerLineStarted = false;
+                        _markerLineAnchor = rel;
+                    }
+                    _markerLineCurrent = rel;
+                    _p1 = _markerLineAnchor;
+                    _p2 = rel;
+                    _last = rel;
+                    _drawingEdit = true;
+                    Invalidate();
+                    return;
+                }
+
+                PushWorkUndo();
+                _drawingEdit = true;
+                _p1 = rel;
+                _p2 = rel;
+                _last = rel;
+                EnsureMarkerLayer();
+                DrawMarkerLayerLine(rel, rel);
+                Invalidate();
+                return;
+            }
+
             PushWorkUndo();
             _drawingEdit = true;
             _p1 = rel;
@@ -1462,7 +1518,6 @@ namespace SnapPin
             _last = rel;
 
             if (_tool == EditorTool.Pen) DrawPen(_last, rel);
-            else if (_tool == EditorTool.Highlight) DrawHighlight(_last, rel);
             else if (_tool == EditorTool.Mosaic) PixelateAt(rel);
             else if (_tool == EditorTool.Eraser) DrawEraser(rel);
 
@@ -1484,13 +1539,21 @@ namespace SnapPin
                 return;
             }
 
+            Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+
+            if (_tool == EditorTool.Highlight && !_markerBrushMode)
+            {
+                _markerLineCurrent = rel;
+                if (_markerLineActive) Invalidate();
+                return;
+            }
+
             if (!_drawingEdit)
             {
                 UpdateEditCursor(e.Location);
                 return;
             }
 
-            Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
             _p2 = rel;
 
             if (_tool == EditorTool.Pen)
@@ -1500,7 +1563,7 @@ namespace SnapPin
             }
             else if (_tool == EditorTool.Highlight)
             {
-                DrawHighlight(_last, rel);
+                DrawMarkerLayerLine(_last, rel);
                 _last = rel;
             }
             else if (_tool == EditorTool.Mosaic)
@@ -1531,6 +1594,36 @@ namespace SnapPin
 
             _drawingEdit = false;
             Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+
+            if (_tool == EditorTool.Highlight)
+            {
+                if (_markerBrushMode)
+                {
+                    CommitMarkerLayer();
+                    Invalidate();
+                    return;
+                }
+
+                if (!_markerLineActive) return;
+
+                _markerLineCurrent = rel;
+                int dx = _markerLineCurrent.X - _markerLineAnchor.X;
+                int dy = _markerLineCurrent.Y - _markerLineAnchor.Y;
+                if (dx * dx + dy * dy >= 4)
+                {
+                    if (!_markerLineStarted)
+                    {
+                        PushWorkUndo();
+                        _markerLineStarted = true;
+                    }
+                    EnsureMarkerLayer();
+                    DrawMarkerLayerLine(_markerLineAnchor, _markerLineCurrent);
+                    _markerLineAnchor = _markerLineCurrent;
+                }
+                Invalidate();
+                return;
+            }
+
             _p2 = rel;
 
             if (_tool == EditorTool.Eraser)
@@ -1759,6 +1852,13 @@ namespace SnapPin
                 Math.Max(0, Math.Min(_work.Height - 1, p.Y)));
         }
 
+        private static Point OffsetPoint(Point p, Point offset)
+        {
+            return new Point(p.X + offset.X, p.Y + offset.Y);
+        }
+
+        private int HighlightWidth { get { return Math.Max(6, _width * 4); } }
+
         private void DrawPen(Point a, Point b)
         {
             using (Graphics g = Graphics.FromImage(_work))
@@ -1766,24 +1866,141 @@ namespace SnapPin
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (Pen p = new Pen(_ink, _width))
                 {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
-                    g.DrawLine(p, a, b);
+                    if (a == b)
+                    {
+                        float r = _width / 2f;
+                        using (SolidBrush br = new SolidBrush(_ink))
+                            g.FillEllipse(br, a.X - r, a.Y - r, _width, _width);
+                    }
+                    else
+                    {
+                        g.DrawLine(p, a, b);
+                    }
                 }
             }
         }
 
-        private void DrawHighlight(Point a, Point b)
+        private void EnsureMarkerLayer()
         {
-            using (Graphics g = Graphics.FromImage(_work))
+            if (_work == null) return;
+            if (_markerLayer != null &&
+                _markerLayer.Width == _work.Width && _markerLayer.Height == _work.Height)
+                return;
+
+            DisposeMarkerLayer();
+            _markerLayer = new Bitmap(_work.Width, _work.Height, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(_markerLayer))
+                g.Clear(Color.Transparent);
+        }
+
+        private void DisposeMarkerLayer()
+        {
+            if (_markerLayer == null) return;
+            _markerLayer.Dispose();
+            _markerLayer = null;
+        }
+
+        private void DrawMarkerLayerLine(Point a, Point b)
+        {
+            if (_markerLayer == null) return;
+            using (Graphics g = Graphics.FromImage(_markerLayer))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                Color c = Color.FromArgb(80, _ink.R, _ink.G, _ink.B);
-                using (Pen p = new Pen(c, Math.Max(6, _width * 4)))
+                Color c = Color.FromArgb(255, _ink.R, _ink.G, _ink.B);
+                using (Pen p = new Pen(c, HighlightWidth))
                 {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
                     p.LineJoin = LineJoin.Round;
-                    g.DrawLine(p, a, b);
+                    if (a == b)
+                    {
+                        float r = HighlightWidth / 2f;
+                        using (SolidBrush br = new SolidBrush(c))
+                            g.FillEllipse(br, a.X - r, a.Y - r, HighlightWidth, HighlightWidth);
+                    }
+                    else
+                    {
+                        g.DrawLine(p, a, b);
+                    }
                 }
             }
+        }
+
+        private void DrawMarkerLayerAt(Graphics g, Rectangle dest, float alpha)
+        {
+            if (_markerLayer == null) return;
+            using (ImageAttributes attrs = new ImageAttributes())
+            {
+                ColorMatrix cm = new ColorMatrix();
+                cm.Matrix33 = alpha;
+                attrs.SetColorMatrix(cm);
+                g.DrawImage(_markerLayer, dest,
+                    0, 0, _markerLayer.Width, _markerLayer.Height,
+                    GraphicsUnit.Pixel, attrs);
+            }
+        }
+
+        private void CommitMarkerLayer()
+        {
+            if (_markerLayer == null || _work == null) return;
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                DrawMarkerLayerAt(g, new Rectangle(0, 0, _work.Width, _work.Height), 80f / 255f);
+            }
+            DisposeMarkerLayer();
+        }
+
+        private void FinalizeMarkerLayer()
+        {
+            if (_markerLayer != null) CommitMarkerLayer();
+        }
+
+        private void ResetMarkerLineState()
+        {
+            _markerLineActive = false;
+            _markerLineStarted = false;
+            _markerLineAnchor = Point.Empty;
+            _markerLineCurrent = Point.Empty;
+        }
+
+        private void EndMarkerInteraction()
+        {
+            FinalizeMarkerLayer();
+            ResetMarkerLineState();
+        }
+
+        private void DrawMarkerLinePreview(Graphics g)
+        {
+            if (_tool != EditorTool.Highlight || _markerBrushMode || !_markerLineActive) return;
+
+            Point a = OffsetPoint(_markerLineAnchor, _sel.Location);
+            Point b = OffsetPoint(_markerLineCurrent, _sel.Location);
+            Color c = Color.FromArgb(80, _ink.R, _ink.G, _ink.B);
+            using (Pen p = new Pen(c, HighlightWidth))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                if (a != b) g.DrawLine(p, a, b);
+            }
+
+            // 当前锚点：白圈 + 墨色点，明确提示下一次点击会从这里连线。
+            int r = 5;
+            using (SolidBrush br = new SolidBrush(Color.FromArgb(235, _ink)))
+                g.FillEllipse(br, a.X - 3, a.Y - 3, 6, 6);
+            using (Pen ring = new Pen(Color.White, 1.5f))
+                g.DrawEllipse(ring, a.X - r, a.Y - r, r * 2, r * 2);
+        }
+
+        private void DrawHighlight(Point a, Point b)
+        {
+            // 兼容旧入口；高亮笔画统一走 _markerLayer，避免半透明笔迹反复叠加。
+            EnsureMarkerLayer();
+            DrawMarkerLayerLine(a, b);
         }
 
         private void DrawEraser(Point p)
@@ -1802,6 +2019,8 @@ namespace SnapPin
 
             using (GraphicsPath clip = new GraphicsPath())
             {
+                // Alternate 填充会让重叠圆的交集变成洞，大笔刷时出现断点；Winding 才是实体并集。
+                clip.FillMode = FillMode.Winding;
                 for (int i = 0; i <= steps; i++)
                 {
                     int x = a.X + dx * i / steps;
@@ -2006,6 +2225,14 @@ namespace SnapPin
 
         private void UndoWork()
         {
+            bool pendingLine = _markerLineActive && _markerLayer == null;
+            EndMarkerInteraction();
+            if (pendingLine)
+            {
+                Invalidate();
+                return;
+            }
+
             if (_editUndo.Count == 0 || _work == null) return;
             Bitmap last = _editUndo[_editUndo.Count - 1];
             _editUndo.RemoveAt(_editUndo.Count - 1);
@@ -2021,6 +2248,14 @@ namespace SnapPin
 
         private void RedoWork()
         {
+            bool pendingLine = _markerLineActive && _markerLayer == null;
+            EndMarkerInteraction();
+            if (pendingLine)
+            {
+                Invalidate();
+                return;
+            }
+
             if (_editRedo.Count == 0 || _work == null) return;
             Bitmap next = _editRedo[_editRedo.Count - 1];
             _editRedo.RemoveAt(_editRedo.Count - 1);
@@ -2036,6 +2271,7 @@ namespace SnapPin
 
         private void CopyWork()
         {
+            EndMarkerInteraction();
             if (_work == null) return;
             try
             {
@@ -2052,6 +2288,7 @@ namespace SnapPin
 
         private void CopyFileWork()
         {
+            EndMarkerInteraction();
             if (_work == null) return;
             try
             {
@@ -2077,6 +2314,7 @@ namespace SnapPin
 
         private void SaveWork()
         {
+            EndMarkerInteraction();
             if (_work == null) return;
             try
             {
@@ -2096,6 +2334,7 @@ namespace SnapPin
 
         private void PinWork()
         {
+            EndMarkerInteraction();
             if (_work == null) return;
             PinForm pin = new PinForm((Bitmap)_work.Clone(), SelectedScreenRect);
             pin.Show();
@@ -2204,6 +2443,7 @@ namespace SnapPin
                     _textInput.Dispose();
                     _textInput = null;
                 }
+                DisposeMarkerLayer();
             }
             base.Dispose(disposing);
         }
