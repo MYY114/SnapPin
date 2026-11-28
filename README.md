@@ -2,14 +2,14 @@
 
 轻量截图 + 贴图工具，仿 Snipaste 的核心体验：`F1` 截图、`Ctrl+T` 贴图、`Ctrl+Alt+S` 滚动长截图，全部热键可自定义。
 
-当前版本 **1.6.0**：新增鼠标模式与独立图层面板。再次点击当前选中的工具图标会取消该工具并进入鼠标模式；鼠标模式可点选、拖动、八向缩放已创建的标注对象，`Delete` 删除，方向键微调。每个标注动作自动生成独立图层，右侧图层面板支持选择、显示/隐藏、复制、重命名、上下移动和删除，图层操作可撤销/重做。编辑画布悬停时显示相对选区坐标和 `#RRGGBB` 像素颜色。框选按住 `Shift` 生成正方形/正圆选区，箭头按住 `Shift` 吸附水平/垂直直线；1.5.5 的箭头单击/拖动、曲线箭头、记号笔拖动收笔和可编辑热键继续保留。
+当前版本 **1.6.1**：新增鼠标模式与独立图层面板。再次点击当前选中的工具图标会取消该工具并进入鼠标模式；鼠标模式可点选、拖动、八向缩放已创建的标注对象，`Delete` 删除，方向键微调。每个标注动作自动生成独立图层，右侧图层面板支持选择、显示/隐藏、复制、重命名、上下移动和删除，图层操作可撤销/重做。编辑画布悬停时显示相对选区坐标和 `#RRGGBB` 像素颜色。框选按住 `Shift` 生成正方形/正圆选区，箭头按住 `Shift` 吸附水平/垂直直线；1.5.5 的箭头单击/拖动、曲线箭头、记号笔拖动收笔和可编辑热键继续保留。1.6.1 修复鼠标模式点击空心矩形等透明区域时无法选中和拖动对象的问题。
 
 ## 下载
 
-最新公开版为 **1.6.0**：
+最新公开版为 **1.6.1**：
 
-- 安装版：[SnapPin-Setup-1.6.0.exe](https://github.com/MYY114/SnapPin/releases/download/v1.6.0/SnapPin-Setup-1.6.0.exe)
-- 绿色版：[SnapPin.exe](https://github.com/MYY114/SnapPin/releases/download/v1.6.0/SnapPin.exe)
+- 安装版：[SnapPin-Setup-1.6.1.exe](https://github.com/MYY114/SnapPin/releases/download/v1.6.1/SnapPin-Setup-1.6.1.exe)
+- 绿色版：[SnapPin.exe](https://github.com/MYY114/SnapPin/releases/download/v1.6.1/SnapPin.exe)
 
 安装程序会检查 .NET Framework 4.8，安装到 `Program Files\SnapPin`，并创建开始菜单快捷方式；桌面快捷方式为可选。
 
@@ -87,7 +87,7 @@ dotnet build SnapPin.csproj -c Release
 ISCC.exe installer\SnapPin.iss
 ```
 
-安装包输出到 `dist\SnapPin-Setup-1.6.0.exe`。安装脚本会检查 .NET Framework 4.8，支持安装到 `Program Files` 或当前用户目录。
+安装包输出到 `dist\SnapPin-Setup-1.6.1.exe`。安装脚本会检查 .NET Framework 4.8，支持安装到 `Program Files` 或当前用户目录。
 
 ## 说明
 

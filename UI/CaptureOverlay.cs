@@ -3633,9 +3633,23 @@ namespace SnapPin
             return null;
         }
 
+        private AnnotLayer HitLayerBounds(Point client)
+        {
+            if (_sel.IsEmpty) return null;
+            Point rel = new Point(client.X - _sel.Left, client.Y - _sel.Top);
+            for (int i = _layers.Count - 1; i >= 0; i--)
+            {
+                AnnotLayer layer = _layers[i];
+                if (!layer.Visible || layer.Content == null) continue;
+                if (layer.Bounds.Contains(rel)) return layer;
+            }
+            return null;
+        }
+
         private void MouseModeDown(MouseEventArgs e)
         {
             AnnotLayer hit = HitLayer(e.Location);
+            if (hit == null) hit = HitLayerBounds(e.Location);
             _selectedLayer = hit;
             if (hit != null)
             {

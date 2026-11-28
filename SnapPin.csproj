@@ -9,7 +9,7 @@
     <AssemblyName>SnapPin</AssemblyName>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <Product>SnapPin 截图贴图</Product>
     <Description>轻量截图贴图工具：自定义热键、标注编辑、贴图置顶、滚动长截图</Description>
   </PropertyGroup>
