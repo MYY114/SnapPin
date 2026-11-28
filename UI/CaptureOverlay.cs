@@ -472,50 +472,10 @@ namespace SnapPin
 
         private void DrawMagnifier(Graphics g)
         {
-            const int boxSize = 148;
-            const int zoom = 7;
-            int srcSize = boxSize / zoom;
-
-            int x = _cursor.X + 22;
-            if (x + boxSize + 4 > ClientSize.Width) x = _cursor.X - boxSize - 22;
-            int y = _cursor.Y + 22;
-            if (y + boxSize + 30 > ClientSize.Height) y = _cursor.Y - boxSize - 30;
-            x = Math.Max(4, Math.Min(x, ClientSize.Width - boxSize - 4));
-            y = Math.Max(4, Math.Min(y, ClientSize.Height - boxSize - 4));
-
-            Rectangle src = new Rectangle(_cursor.X - srcSize / 2, _cursor.Y - srcSize / 2, srcSize, srcSize);
-            Rectangle dst = new Rectangle(x, y, boxSize, boxSize);
-
-            if (_screen != null)
-                g.DrawImage(_screen, dst, src, GraphicsUnit.Pixel);
-
-            using (Pen border = new Pen(Color.FromArgb(220, 255, 255, 255), 1f))
-                g.DrawRectangle(border, dst);
-
-            int crossX = x + boxSize / 2;
-            int crossY = y + boxSize / 2;
-            using (Pen p = new Pen(Accent, 1f))
-            {
-                g.DrawLine(p, crossX - 8, crossY, crossX + 8, crossY);
-                g.DrawLine(p, crossX, crossY - 8, crossX, crossY + 8);
-                g.DrawRectangle(p, crossX - zoom / 2 - 1, crossY - zoom / 2 - 1, zoom + 2, zoom + 2);
-            }
-
-            Color c = Color.Black;
-            int sx = _cursor.X, sy = _cursor.Y;
-            if (_screen != null && sx >= 0 && sy >= 0 && sx < _screen.Width && sy < _screen.Height)
-                c = _screen.GetPixel(sx, sy);
-
-            string info = string.Format("{0},{1}  {2}", _screenBounds.X + sx, _screenBounds.Y + sy,
-                ScreenCapture.ToHex(c));
-
-            Rectangle infoBox = new Rectangle(x, y + boxSize, boxSize, 22);
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(220, 20, 20, 20)))
-                g.FillRectangle(bg, infoBox);
-            using (SolidBrush fg = new SolidBrush(Color.White))
-                g.DrawString(info, _badgeFont, fg, infoBox.X + 4, infoBox.Y + 3);
-            using (SolidBrush swatch = new SolidBrush(c))
-                g.FillRectangle(swatch, infoBox.Right - 18, infoBox.Y + 4, 14, 14);
+            if (_screen == null) return;
+            Point screenPoint = new Point(_screenBounds.X + _cursor.X, _screenBounds.Y + _cursor.Y);
+            ColorLoupe.Draw(g, _screen, _screenBounds.Location, screenPoint, _cursor, ClientSize,
+                IsShiftDown(), Rectangle.Empty);
         }
 
         // ───────── 交互 ─────────
@@ -713,8 +673,14 @@ namespace SnapPin
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.ShiftKey && _drawingEdit) Invalidate();
+            if (e.KeyCode == Keys.ShiftKey) Invalidate();
             if (_textInput != null && _textInput.Focused) return;
+            if (e.KeyCode == Keys.C && !e.Control && !e.Alt && !e.Shift)
+            {
+                CopyHoverColor();
+                e.Handled = true;
+                return;
+            }
 
             if (_editing)
             {
@@ -754,7 +720,7 @@ namespace SnapPin
         protected override void OnKeyUp(KeyEventArgs e)
         {
             base.OnKeyUp(e);
-            if (e.KeyCode == Keys.ShiftKey && _drawingEdit) Invalidate();
+            if (e.KeyCode == Keys.ShiftKey) Invalidate();
         }
 
         private void UpdateCursor(Point p)
@@ -1546,40 +1512,52 @@ namespace SnapPin
             DrawHoverInfo(g);
         }
 
+        private Rectangle LoupeAvoidRect()
+        {
+            Rectangle r = Rectangle.Empty;
+            if (_toolbar != null && _toolbar.Visible) r = _toolbar.Bounds;
+            if (_optionsBar != null && _optionsBar.Visible)
+                r = r.Width > 0 ? Rectangle.Union(r, _optionsBar.Bounds) : _optionsBar.Bounds;
+            if (_layerPanel != null && _layerPanel.Visible)
+                r = r.Width > 0 ? Rectangle.Union(r, _layerPanel.Bounds) : _layerPanel.Bounds;
+            return r;
+        }
+
+        private void CopyHoverColor()        {
+            Color c = Color.Black;
+            if (_editing && _work != null)
+            {
+                int x = _cursor.X - _sel.Left;
+                int y = _cursor.Y - _sel.Top;
+                if (x < 0 || y < 0 || x >= _work.Width || y >= _work.Height) return;
+                c = _work.GetPixel(x, y);
+            }
+            else if (_screen != null)
+            {
+                if (_cursor.X < 0 || _cursor.Y < 0 ||
+                    _cursor.X >= _screen.Width || _cursor.Y >= _screen.Height) return;
+                c = _screen.GetPixel(_cursor.X, _cursor.Y);
+            }
+            else
+            {
+                return;
+            }
+
+            try { Clipboard.SetText(ColorLoupe.Format(c, IsShiftDown())); } catch { }
+        }
+
         private void DrawHoverInfo(Graphics g)
         {
             if (!_editing || _work == null || _textInput != null) return;
             if (_cursor.X < _sel.Left || _cursor.Y < _sel.Top ||
                 _cursor.X >= _sel.Right || _cursor.Y >= _sel.Bottom) return;
+            if (_drawingEdit || _arrowGesture || _markerLineActive || _penLineActive ||
+                _layerDragging || _layerResizing) return;
 
-            int x = _cursor.X - _sel.Left;
-            int y = _cursor.Y - _sel.Top;
-            Color c = _work.GetPixel(x, y);
-            string text = "x " + x + "   y " + y + "   #" +
-                          c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
-            Size size = TextRenderer.MeasureText(text, _badgeFont);
-            int w = size.Width + 24;
-            int h = size.Height + 8;
-            int bx = _cursor.X + 16;
-            int by = _cursor.Y + 18;
-            if (bx + w > ClientSize.Width - 8) bx = _cursor.X - w - 14;
-            if (by + h > ClientSize.Height - 8) by = _cursor.Y - h - 14;
-            if (bx < 4) bx = 4;
-            if (by < 4) by = 4;
-
-            Rectangle box = new Rectangle(bx, by, w, h);
-            using (GraphicsPath path = RoundRectPath(box, 4f))
-            {
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(232, 40, 42, 46)))
-                    g.FillPath(bg, path);
-            }
-            using (SolidBrush swatch = new SolidBrush(c))
-                g.FillRectangle(swatch, box.X + 6, box.Y + 5, 12, h - 10);
-            using (Pen edge = new Pen(Color.FromArgb(100, 255, 255, 255)))
-                g.DrawRectangle(edge, box.X + 5, box.Y + 4, 13, h - 9);
-            TextRenderer.DrawText(g, text, _badgeFont,
-                new Rectangle(box.X + 24, box.Y, box.Width - 24, box.Height),
-                Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            Point screenPoint = new Point(_screenBounds.X + _cursor.X, _screenBounds.Y + _cursor.Y);
+            Point sourceOrigin = new Point(_screenBounds.X + _sel.Left, _screenBounds.Y + _sel.Top);
+            ColorLoupe.Draw(g, _work, sourceOrigin, screenPoint, _cursor, ClientSize,
+                IsShiftDown(), LoupeAvoidRect());
         }
 
         private Font CreateTextFont()
