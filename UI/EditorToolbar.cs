@@ -15,7 +15,7 @@ namespace SnapPin
         public const int IconMosaic = 4;
         public const int IconText = 5;
         public const int IconEraser = 6;
-        public const int IconReserved = 7; // 预留空位：吸管已改为快捷键 V
+        public const int IconMount = 7; // 顶部挂载：替代原吸管预留空槽
         public const int IconUndo = 8;
         public const int IconRedo = 9;
         public const int IconClose = 10;
@@ -220,6 +220,7 @@ namespace SnapPin
                 case IconMosaic: return "马赛克";
                 case IconText: return "文字（点击后直接在画面上输入；底色在颜色圆点里设置）";
                 case IconEraser: return "橡皮擦";
+                case IconMount: return "顶部挂载：悬停展开缩略图，可拖出为图片文件";
                 case IconUndo: return "撤销  " + Hk(AppSettings.Current.EditorUndoHotkey);
                 case IconRedo: return "重做  " + Hk(AppSettings.Current.EditorRedoHotkey);
                 case IconClose: return "关闭  Esc";
@@ -234,7 +235,6 @@ namespace SnapPin
         {
             for (int i = 0; i < Count; i++)
             {
-                if (i == IconReserved) continue;
                 if (ButtonRect(i).Contains(p)) return i;
             }
             return -1;
@@ -258,7 +258,6 @@ namespace SnapPin
             int activeIndex = ActiveIconIndex();
             for (int i = 0; i < Count; i++)
             {
-                if (i == IconReserved) continue; // 预留空位不绘制按钮
                 Rectangle r = ButtonRect(i);
                 bool active = i == activeIndex;
                 if (active)
@@ -427,6 +426,7 @@ namespace SnapPin
                     case IconMosaic: DrawMosaicIcon(g, pen, l, t, c); break;
                     case IconText: DrawTextIcon(g, c, box); break;
                     case IconEraser: DrawEraserIcon(g, pen, l, t, c); break;
+                    case IconMount: DrawMountIcon(g, pen, l, t, c); break;
                     case IconUndo: DrawUndoIcon(g, pen, l, t, false); break;
                     case IconRedo: DrawUndoIcon(g, pen, l, t, true); break;
                     case IconClose: DrawCloseIcon(g, pen, l, t); break;
@@ -581,6 +581,26 @@ namespace SnapPin
 
             g.DrawPolygon(p, body);
             g.DrawLine(p, x + 3.2f, y + 11.8f, x + 11, y + 18);
+        }
+
+        private static void DrawMountIcon(Graphics g, Pen p, float x, float y, Color c)
+        {
+            // 顶部挂载：屏幕顶边 + 从顶部垂下来的小缩略图。
+            g.DrawLine(p, x + 1, y + 3, x + 17, y + 3);
+            using (GraphicsPath card = RoundedPath(
+                new RectangleF(x + 4, y + 6, 12, 10), 2f))
+            {
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(235, 244, 255)))
+                    g.FillPath(fill, card);
+                g.DrawPath(p, card);
+            }
+            g.DrawLine(p, x + 6, y + 6, x + 6, y + 4);
+            g.DrawLine(p, x + 14, y + 6, x + 14, y + 4);
+            using (SolidBrush br = new SolidBrush(c))
+            {
+                g.FillEllipse(br, x + 8, y + 9, 3, 3);
+                g.FillEllipse(br, x + 13, y + 9, 3, 3);
+            }
         }
 
         private static void DrawUndoIcon(Graphics g, Pen p, float x, float y, bool redo)

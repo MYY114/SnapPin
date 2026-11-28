@@ -290,12 +290,25 @@ namespace SnapPin
                 x += widths[i] + 4;
             }
 
-            if (_draggingRow && _dragTargetRow >= 0 && _dragTargetRow < _rows.Count)
+            if (_draggingRow && _dragTargetRow >= 0 && _dragTargetRow < _rows.Count &&
+                _dragFromRow >= 0 && _dragFromRow < _rows.Count)
             {
                 Rectangle target = RowRect(_dragTargetRow);
-                int lineY = _dragAfter ? target.Bottom - 1 : target.Top;
-                using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 2f))
-                    g.DrawLine(p, 5, lineY, Width - 5, lineY);
+                bool intoGroup = !_rows[_dragFromRow].IsGroup && _rows[_dragTargetRow].IsGroup;
+                if (intoGroup)
+                {
+                    // 子控件拖到图层组标题时，整行高亮表示“放入该组”，而不是画组间插入线。
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(36, 30, 136, 229)))
+                        g.FillRectangle(fill, target.X + 2, target.Y, target.Width - 4, target.Height - 1);
+                    using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.5f))
+                        g.DrawRectangle(p, target.X + 2, target.Y, target.Width - 5, target.Height - 2);
+                }
+                else
+                {
+                    int lineY = _dragAfter ? target.Bottom - 1 : target.Top;
+                    using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 2f))
+                        g.DrawLine(p, 5, lineY, Width - 5, lineY);
+                }
             }
         }
 
@@ -590,9 +603,13 @@ namespace SnapPin
                 if (!target.IsGroup) return false;
                 return !source.Locked && !target.Locked;
             }
-            if (target.IsGroup) return false;
-            if (source.Locked || source.ParentLocked || target.Locked || target.ParentLocked)
-                return false;
+            if (source.Locked || source.ParentLocked) return false;
+            if (target.IsGroup)
+            {
+                // 允许把子控件拖到其他（或当前）图层组的标题行，直接放入该组末尾。
+                return target.Visible && !target.Locked && source.Group != null;
+            }
+            if (target.Locked || target.ParentLocked) return false;
             if (source.Group == null || target.Group == null) return false;
             return true;
         }

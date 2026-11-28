@@ -449,7 +449,8 @@ namespace SnapPin
 
         private void TogglePinPassthrough()
         {
-            string message = PinForm.ToggleClickThroughAtCursor();
+            string message = MountForm.ToggleClickThroughAtCursor();
+            if (message == null) message = PinForm.ToggleClickThroughAtCursor();
             Toast(message);
         }
 

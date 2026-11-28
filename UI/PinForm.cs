@@ -86,6 +86,7 @@ namespace SnapPin
             }
 
             BuildMenu();
+            if (_opacity < 0.999) Opacity = _opacity;
 
             OpenPins.Add(this);
             FormClosed += delegate { OpenPins.Remove(this); };
@@ -165,6 +166,13 @@ namespace SnapPin
             alwaysTop.Checked = true;
             alwaysTop.CheckedChanged += delegate { TopMost = alwaysTop.Checked; };
             menu.Items.Add(alwaysTop);
+
+            ToolStripMenuItem mount = new ToolStripMenuItem("挂载到屏幕顶部");
+            mount.Click += delegate
+            {
+                MountForm.ShowMounted(new Bitmap(_bmp), Screen.FromControl(this));
+            };
+            menu.Items.Add(mount);
 
             ToolStripMenuItem through = new ToolStripMenuItem(
                 "鼠标穿透（" + AppSettings.Current.PassThroughHotkey + "）");

@@ -1298,6 +1298,9 @@ namespace SnapPin
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
+                case EditorToolbar.IconMount:
+                    MountWork();
+                    return;
                 case EditorToolbar.IconUndo:
                     UndoWork();
                     return;
@@ -4350,7 +4353,11 @@ namespace SnapPin
             }
             else
             {
-                if (target.IsGroup) return;
+                if (target.IsGroup)
+                {
+                    MoveLayerToGroup(source.Layer, target.Group);
+                    return;
+                }
                 MoveLayerTo(source.Layer, target.Layer, after);
             }
         }
@@ -4399,6 +4406,37 @@ namespace SnapPin
             insert = Math.Max(0, Math.Min(toGroup.Layers.Count, insert));
             toGroup.Layers.Insert(insert, layer);
             _activeGroup = toGroup;
+            SyncFlatLayers();
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void MoveLayerToGroup(AnnotLayer layer, LayerGroup group)
+        {
+            if (layer == null || group == null || layer.Group == null ||
+                IsLayerLocked(layer) || group.Locked || layer.Group.Locked)
+                return;
+
+            LayerGroup fromGroup = layer.Group;
+            int from = fromGroup.Layers.IndexOf(layer);
+            if (from < 0) return;
+            if (fromGroup == group && from == group.Layers.Count - 1)
+            {
+                group.Expanded = true;
+                RefreshLayerPanel();
+                return;
+            }
+
+            EndMarkerInteraction();
+            PushLayerUndo();
+            fromGroup.Layers.RemoveAt(from);
+            layer.Group = group;
+            group.Layers.Add(layer);
+            group.Expanded = true;
+            _activeGroup = group;
+            _selectedGroup = null;
+            _selectedLayer = layer;
             SyncFlatLayers();
             RebuildWorkFromLayers();
             RefreshLayerPanel();
@@ -4944,6 +4982,17 @@ namespace SnapPin
             PinForm pin = new PinForm((Bitmap)_work.Clone(), SelectedScreenRect);
             pin.Show();
             ResultMessage = "已贴到屏幕上。";
+            Confirmed = true;
+            Close();
+        }
+
+        private void MountWork()
+        {
+            EndMarkerInteraction();
+            if (_work == null) return;
+            MountForm mount = new MountForm((Bitmap)_work.Clone(), Screen.FromRectangle(SelectedScreenRect));
+            mount.Show();
+            ResultMessage = "已挂载到屏幕顶部，鼠标移上去可展开。";
             Confirmed = true;
             Close();
         }
