@@ -208,7 +208,7 @@ namespace SnapPin
             switch (index)
             {
                 case IconShape: return "形状：矩形 / 椭圆 / 圆角矩形 / 直线 / 序号（点击展开菜单）";
-                case IconArrow: return "箭头：单向 / 双向（点击展开菜单）";
+                case IconArrow: return "箭头：单向 / 双向 / 反向 / 曲线（单击两次或按住拖动生成）";
                 case IconPen: return "画笔";
                 case IconMarker: return "高亮记号笔";
                 case IconMosaic: return "马赛克";

@@ -78,8 +78,16 @@ namespace SnapPin
         private bool _markerBrushMode;
         private bool _markerLineActive;
         private bool _markerLineStarted;
+        private bool _markerLineDragStarted;
         private Point _markerLineAnchor;
         private Point _markerLineCurrent;
+        private Point _markerLineDragLast;
+        private bool _arrowPending;
+        private bool _arrowGesture;
+        private Point _arrowAnchor;
+        private Point _arrowCurrent;
+        private bool _curveAdjusting;
+        private float _curveBend = 0.34f;
         private bool _penLineMode;
         private bool _penLineActive;
         private bool _penLineStarted;
@@ -821,6 +829,7 @@ namespace SnapPin
             EditorOptionsBar options = new EditorOptionsBar();
             options.ShapePicked += delegate(EditorTool tool)
             {
+                EndMarkerInteraction();
                 _shapeTool = tool;
                 _tool = tool;
                 UpdateToolButtons();
@@ -829,6 +838,7 @@ namespace SnapPin
             };
             options.ArrowPicked += delegate(EditorTool tool)
             {
+                EndMarkerInteraction();
                 _arrowTool = tool;
                 _tool = tool;
                 UpdateToolButtons();
@@ -1135,6 +1145,19 @@ namespace SnapPin
             Invalidate();
         }
 
+        private void HideEditChrome()
+        {
+            if (_toolbar != null) _toolbar.Visible = false;
+            if (_optionsBar != null) _optionsBar.Visible = false;
+            Invalidate();
+        }
+
+        private void ShowEditChrome()
+        {
+            if (_toolbar != null) _toolbar.Visible = true;
+            ShowOptionsForTool();
+        }
+
         private void PositionToolbar()
         {
             if (_toolbar == null) return;
@@ -1383,6 +1406,7 @@ namespace SnapPin
 
             DrawMarkerLinePreview(g);
             DrawPenLinePreview(g);
+            DrawArrowPreview(g);
 
             if (_textInput != null)
                 DrawTextEditor(g);
@@ -1555,6 +1579,16 @@ namespace SnapPin
 
             if (e.Button == MouseButtons.Right)
             {
+                if (_curveAdjusting)
+                {
+                    CommitCurvePreview();
+                    return;
+                }
+                if (_arrowPending)
+                {
+                    EndArrowInteraction();
+                    return;
+                }
                 if (TryEndActiveLine())
                     return;
                 if (!HasWorkChanges())
@@ -1573,10 +1607,17 @@ namespace SnapPin
                 if (_sel.Contains(e.Location)) return;
             }
 
+            if (_curveAdjusting)
+            {
+                CommitCurvePreview();
+                return;
+            }
+
             int hit = HitHandle(e.Location);
             if (hit < 0) hit = HitEdge(e.Location);
             if (hit >= 0)
             {
+                EndArrowInteraction();
                 EndMarkerInteraction();
                 BeginEditResize(hit, e.Location);
                 return;
@@ -1584,12 +1625,19 @@ namespace SnapPin
 
             if (!_sel.Contains(e.Location))
             {
+                EndArrowInteraction();
                 EndMarkerInteraction();
                 ResizeSelectionByClick(e.Location);
                 return;
             }
 
             Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
+
+            if (IsArrowTool(_tool))
+            {
+                BeginArrowGesture(rel);
+                return;
+            }
 
             if (_tool == EditorTool.Text)
             {
@@ -1621,6 +1669,8 @@ namespace SnapPin
                     _p1 = _markerLineAnchor;
                     _p2 = rel;
                     _last = rel;
+                    _markerLineDragStarted = false;
+                    _markerLineDragLast = _markerLineAnchor;
                     _drawingEdit = true;
                     Invalidate();
                     return;
@@ -1687,8 +1737,44 @@ namespace SnapPin
 
             if (_tool == EditorTool.Highlight && !_markerBrushMode)
             {
-                _markerLineCurrent = rel;
-                if (_markerLineActive) Invalidate();
+                if (_markerLineActive)
+                {
+                    _markerLineCurrent = rel;
+                    if (e.Button == MouseButtons.Left)
+                    {
+                        if (!_markerLineDragStarted)
+                        {
+                            int dx0 = rel.X - _markerLineDragLast.X;
+                            int dy0 = rel.Y - _markerLineDragLast.Y;
+                            if (dx0 * dx0 + dy0 * dy0 >= 9)
+                            {
+                                if (!_markerLineStarted)
+                                {
+                                    PushWorkUndo();
+                                    _markerLineStarted = true;
+                                }
+                                EnsureMarkerLayer();
+                                DrawMarkerLayerLine(_markerLineAnchor, rel);
+                                _markerLineDragStarted = true;
+                                _markerLineDragLast = rel;
+                                _markerLineAnchor = rel;
+                            }
+                        }
+                        else
+                        {
+                            int dx = rel.X - _markerLineDragLast.X;
+                            int dy = rel.Y - _markerLineDragLast.Y;
+                            if (dx * dx + dy * dy >= 9)
+                            {
+                                EnsureMarkerLayer();
+                                DrawMarkerLayerLine(_markerLineDragLast, rel);
+                                _markerLineDragLast = rel;
+                                _markerLineAnchor = rel;
+                            }
+                        }
+                    }
+                    Invalidate();
+                }
                 return;
             }
 
@@ -1697,6 +1783,21 @@ namespace SnapPin
                 _penLineCurrent = rel;
                 if (_penLineActive) Invalidate();
                 return;
+            }
+
+            if (IsArrowTool(_tool))
+            {
+                if (_curveAdjusting)
+                {
+                    UpdateCurveBend(rel);
+                    return;
+                }
+                if (_arrowPending)
+                {
+                    _arrowCurrent = rel;
+                    Invalidate();
+                    return;
+                }
             }
 
             if (!_drawingEdit)
@@ -1741,6 +1842,12 @@ namespace SnapPin
                 return;
             }
 
+            if (IsArrowTool(_tool) && _arrowGesture)
+            {
+                FinishArrowGesture(e.Location);
+                return;
+            }
+
             if (!_drawingEdit) return;
 
             _drawingEdit = false;
@@ -1758,6 +1865,15 @@ namespace SnapPin
                 if (!_markerLineActive) return;
 
                 _markerLineCurrent = rel;
+                if (_markerLineDragStarted)
+                {
+                    _markerLineDragStarted = false;
+                    _markerLineStarted = true;
+                    _markerLineAnchor = _markerLineCurrent;
+                    _markerLineDragLast = _markerLineCurrent;
+                    Invalidate();
+                    return;
+                }
                 int dx = _markerLineCurrent.X - _markerLineAnchor.X;
                 int dy = _markerLineCurrent.Y - _markerLineAnchor.Y;
                 if (dx * dx + dy * dy >= 4)
@@ -1905,6 +2021,7 @@ namespace SnapPin
             _editResizeSourceWork = (Bitmap)_work.Clone();
             _editResizePoint = point;
             _drawingEdit = false;
+            HideEditChrome();
             Capture = true;
             Cursor = CursorForHandle(handle);
         }
@@ -1919,7 +2036,7 @@ namespace SnapPin
             _editResizing = false;
             _editResizeHandle = -1;
             Capture = false;
-            PositionToolbar();
+            ShowEditChrome();
             UpdateEditCursor(p);
             Invalidate();
         }
@@ -1945,37 +2062,59 @@ namespace SnapPin
             bool topOut = p.Y < _sel.Top;
             bool bottomOut = p.Y > _sel.Bottom;
 
-            int dl = Math.Abs(p.X - _sel.Left);
-            int dr = Math.Abs(p.X - _sel.Right);
-            int dt = Math.Abs(p.Y - _sel.Top);
-            int db = Math.Abs(p.Y - _sel.Bottom);
-
-            int edge;
-            if (leftOut && !topOut && !bottomOut) edge = 7;
-            else if (rightOut && !topOut && !bottomOut) edge = 3;
-            else if (topOut && !leftOut && !rightOut) edge = 1;
-            else if (bottomOut && !leftOut && !rightOut) edge = 5;
-            else if (leftOut && topOut) edge = dl <= dt ? 7 : 1;
-            else if (rightOut && topOut) edge = dr <= dt ? 3 : 1;
-            else if (leftOut && bottomOut) edge = dl <= db ? 7 : 5;
-            else if (rightOut && bottomOut) edge = dr <= db ? 3 : 5;
-            else return;
-
             Rectangle r = _sel;
-            switch (edge)
+            if (leftOut && topOut)
             {
-                case 7: r.X = p.X; r.Width = _sel.Right - r.X; break;
-                case 3: r.Width = p.X - _sel.Left; break;
-                case 1: r.Y = p.Y; r.Height = _sel.Bottom - r.Y; break;
-                case 5: r.Height = p.Y - _sel.Top; break;
+                r.X = p.X;
+                r.Y = p.Y;
+                r.Width = _sel.Right - r.X;
+                r.Height = _sel.Bottom - r.Y;
             }
+            else if (rightOut && topOut)
+            {
+                r.Y = p.Y;
+                r.Width = p.X - _sel.Left;
+                r.Height = _sel.Bottom - r.Y;
+            }
+            else if (leftOut && bottomOut)
+            {
+                r.X = p.X;
+                r.Width = _sel.Right - r.X;
+                r.Height = p.Y - _sel.Top;
+            }
+            else if (rightOut && bottomOut)
+            {
+                r.Width = p.X - _sel.Left;
+                r.Height = p.Y - _sel.Top;
+            }
+            else if (leftOut)
+            {
+                r.X = p.X;
+                r.Width = _sel.Right - r.X;
+            }
+            else if (rightOut)
+            {
+                r.Width = p.X - _sel.Left;
+            }
+            else if (topOut)
+            {
+                r.Y = p.Y;
+                r.Height = _sel.Bottom - r.Y;
+            }
+            else if (bottomOut)
+            {
+                r.Height = p.Y - _sel.Top;
+            }
+            else return;
 
             r = ClampSelection(r);
             if (r == _sel) return;
 
             Bitmap source = (Bitmap)_work.Clone();
+            HideEditChrome();
             ApplySelectionBitmap(r, _sel, source);
             source.Dispose();
+            ShowEditChrome();
             UpdateEditCursor(p);
         }
 
@@ -2141,8 +2280,10 @@ namespace SnapPin
         {
             _markerLineActive = false;
             _markerLineStarted = false;
+            _markerLineDragStarted = false;
             _markerLineAnchor = Point.Empty;
             _markerLineCurrent = Point.Empty;
+            _markerLineDragLast = Point.Empty;
         }
 
         private void ResetPenLineState()
@@ -2158,6 +2299,10 @@ namespace SnapPin
             FinalizeMarkerLayer();
             ResetMarkerLineState();
             ResetPenLineState();
+            if (_curveAdjusting)
+                CommitCurvePreview();
+            else
+                EndArrowInteraction();
             _drawingEdit = false;
         }
 
@@ -2183,6 +2328,151 @@ namespace SnapPin
             return ended;
         }
 
+        private static bool IsArrowTool(EditorTool tool)
+        {
+            return tool == EditorTool.Arrow || tool == EditorTool.DoubleArrow ||
+                   tool == EditorTool.ReverseArrow || tool == EditorTool.CurvedArrow;
+        }
+
+        private void BeginArrowGesture(Point rel)
+        {
+            _arrowGesture = true;
+            _arrowCurrent = rel;
+            if (!_arrowPending)
+            {
+                _arrowPending = true;
+                _arrowAnchor = rel;
+            }
+            _drawingEdit = false;
+            Invalidate();
+        }
+
+        private void FinishArrowGesture(Point client)
+        {
+            Point rel = ClampWork(new Point(client.X - _sel.Left, client.Y - _sel.Top));
+            _arrowCurrent = rel;
+            _arrowGesture = false;
+
+            int dx = _arrowCurrent.X - _arrowAnchor.X;
+            int dy = _arrowCurrent.Y - _arrowAnchor.Y;
+            bool hasLength = dx * dx + dy * dy >= 16;
+
+            if (!hasLength)
+            {
+                // 第一次点击只落锚点；鼠标移动时预览，不落笔。
+                Invalidate();
+                return;
+            }
+
+            if (_tool == EditorTool.CurvedArrow)
+            {
+                // 两次落点后先进入弧度调整，不立刻写入 _work；第三次点击确认。
+                _curveAdjusting = true;
+                _curveBend = 0.34f;
+                _arrowPending = false;
+                Invalidate();
+                return;
+            }
+
+            PushWorkUndo();
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen pen = new Pen(_ink, _width))
+                {
+                    ApplyStroke(pen, _arrowStroke);
+                    DrawArrowShape(g, pen, _arrowAnchor, _arrowCurrent);
+                }
+            }
+
+            ResetArrowState();
+            Invalidate();
+        }
+
+        private void DrawArrowShape(Graphics g, Pen pen, Point a, Point b)
+        {
+            if (_tool == EditorTool.Arrow) DrawInlineArrow(g, pen, a, b, false);
+            else if (_tool == EditorTool.DoubleArrow) DrawInlineArrow(g, pen, a, b, true);
+            else if (_tool == EditorTool.ReverseArrow) DrawInlineArrow(g, pen, b, a, false);
+            else if (_tool == EditorTool.CurvedArrow) DrawInlineCurvedArrow(g, pen, a, b, _curveBend);
+        }
+
+        private void CommitCurvePreview()
+        {
+            if (!_curveAdjusting || _work == null) return;
+
+            PushWorkUndo();
+            using (Graphics g = Graphics.FromImage(_work))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen pen = new Pen(_ink, _width))
+                {
+                    ApplyStroke(pen, _arrowStroke);
+                    DrawInlineCurvedArrow(g, pen, _arrowAnchor, _arrowCurrent, _curveBend);
+                }
+            }
+
+            ResetArrowState();
+            Invalidate();
+        }
+
+        private void UpdateCurveBend(Point pointer)
+        {
+            float dx = _arrowCurrent.X - _arrowAnchor.X;
+            float dy = _arrowCurrent.Y - _arrowAnchor.Y;
+            float len = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (len < 8f) return;
+
+            float nx = -dy / len;
+            float ny = dx / len;
+            float mx = (_arrowAnchor.X + _arrowCurrent.X) / 2f;
+            float my = (_arrowAnchor.Y + _arrowCurrent.Y) / 2f;
+            float offset = (pointer.X - mx) * nx + (pointer.Y - my) * ny;
+            _curveBend = Math.Max(-1.1f, Math.Min(1.1f, offset / len));
+            Invalidate();
+        }
+
+        private void ResetArrowState()
+        {
+            _arrowPending = false;
+            _arrowGesture = false;
+            _curveAdjusting = false;
+            _arrowAnchor = Point.Empty;
+            _arrowCurrent = Point.Empty;
+        }
+
+        private void EndArrowInteraction()
+        {
+            ResetArrowState();
+            Invalidate();
+        }
+
+        private void DrawArrowPreview(Graphics g)
+        {
+            if (!IsArrowTool(_tool) || (!_arrowPending && !_curveAdjusting)) return;
+
+            Point a = OffsetPoint(_arrowAnchor, _sel.Location);
+            Point b = OffsetPoint(_arrowCurrent, _sel.Location);
+            using (Pen p = new Pen(_ink, _width))
+            {
+                ApplyStroke(p, _arrowStroke);
+                if (a != b)
+                {
+                    if (_curveAdjusting)
+                        DrawInlineCurvedArrow(g, p, a, b, _curveBend);
+                    else
+                        DrawArrowShape(g, p, a, b);
+                }
+            }
+
+            // 已落下的第一个点：白圈 + 墨色点，提示还可以点第二处完成箭头。
+            int r = 5;
+            using (SolidBrush br = new SolidBrush(Color.FromArgb(235, _ink)))
+                g.FillEllipse(br, a.X - 3, a.Y - 3, 6, 6);
+            using (Pen ring = new Pen(Color.White, 1.5f))
+                g.DrawEllipse(ring, a.X - r, a.Y - r, r * 2, r * 2);
+        }
+
         private void DrawMarkerLinePreview(Graphics g)
         {
             if (_tool != EditorTool.Highlight || _markerBrushMode || !_markerLineActive) return;
@@ -2196,7 +2486,7 @@ namespace SnapPin
                 p.EndCap = LineCap.Round;
                 p.LineJoin = LineJoin.Round;
                 ApplyStroke(p, _markerStroke);
-                if (a != b) g.DrawLine(p, a, b);
+                if (a != b && !_markerLineDragStarted) g.DrawLine(p, a, b);
             }
 
             // 当前锚点：白圈 + 墨色点，明确提示下一次点击会从这里连线。
@@ -2662,10 +2952,15 @@ namespace SnapPin
 
         private static void DrawInlineCurvedArrow(Graphics g, Pen p, PointF a, PointF b)
         {
+            DrawInlineCurvedArrow(g, p, a, b, 0.34f);
+        }
+
+        private static void DrawInlineCurvedArrow(Graphics g, Pen p, PointF a, PointF b, float bend)
+        {
             float dx = b.X - a.X;
             float dy = b.Y - a.Y;
-            PointF c1 = new PointF(a.X + dx * 0.28f - dy * 0.34f, a.Y + dy * 0.28f + dx * 0.34f);
-            PointF c2 = new PointF(a.X + dx * 0.72f - dy * 0.34f, a.Y + dy * 0.72f + dx * 0.34f);
+            PointF c1 = new PointF(a.X + dx * 0.28f - dy * bend, a.Y + dy * 0.28f + dx * bend);
+            PointF c2 = new PointF(a.X + dx * 0.72f - dy * bend, a.Y + dy * 0.72f + dx * bend);
             using (GraphicsPath path = new GraphicsPath())
             {
                 path.AddBezier(a, c1, c2, b);
