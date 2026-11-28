@@ -4,7 +4,7 @@
 ; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "1.6.2"
+#define AppVersion "1.7.0"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 
@@ -83,3 +83,4 @@ begin
       '请先安装 .NET Framework 4.8，然后再运行安装程序。',
       mbError, MB_OK);
 end;
+

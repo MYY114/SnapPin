@@ -100,9 +100,13 @@ namespace SnapPin
         private Bitmap _markerLayer;
         private readonly List<Bitmap> _editUndo = new List<Bitmap>();
         private readonly List<Bitmap> _editRedo = new List<Bitmap>();
-        private readonly List<List<LayerSnapshot>> _editUndoLayers = new List<List<LayerSnapshot>>();
-        private readonly List<List<LayerSnapshot>> _editRedoLayers = new List<List<LayerSnapshot>>();
+        private readonly List<List<GroupSnapshot>> _editUndoLayers = new List<List<GroupSnapshot>>();
+        private readonly List<List<GroupSnapshot>> _editRedoLayers = new List<List<GroupSnapshot>>();
         private readonly List<AnnotLayer> _layers = new List<AnnotLayer>();
+        private readonly List<LayerGroup> _groups = new List<LayerGroup>();
+        private LayerGroup _activeGroup;
+        private LayerGroup _selectedGroup;
+        private int _groupSeq;
         private Bitmap _actionBefore;
         private EditorTool _actionTool;
         private int _layerSeq;
@@ -114,7 +118,12 @@ namespace SnapPin
         private int _layerResizeHandle;
         private Point _layerResizePoint;
         private Rectangle _layerResizeStartBounds;
+        private bool _layerRotating;
+        private float _layerRotateStartAngle;
+        private float _layerRotatePointerStart;
+        private PointF _layerRotateCenter;
         private LayerPanel _layerPanel;
+        private readonly List<LayerRowTarget> _layerRowTargets = new List<LayerRowTarget>();
         private EditorToolbar _toolbar;
         private EditorOptionsBar _optionsBar;
         private TextBox _textInput;
@@ -145,6 +154,23 @@ namespace SnapPin
             public Bitmap Content;
             public Rectangle Bounds;
             public bool Visible = true;
+            public float Angle;
+            public LayerGroup Group;
+        }
+
+        private sealed class LayerGroup
+        {
+            public string Name;
+            public readonly List<AnnotLayer> Layers = new List<AnnotLayer>();
+            public bool Visible = true;
+            public bool Expanded = true;
+        }
+
+        private sealed class LayerRowTarget
+        {
+            public LayerGroup Group;
+            public AnnotLayer Layer;
+            public bool IsGroup;
         }
 
         private sealed class LayerSnapshot
@@ -153,6 +179,15 @@ namespace SnapPin
             public Bitmap Content;
             public Rectangle Bounds;
             public bool Visible;
+            public float Angle;
+        }
+
+        private sealed class GroupSnapshot
+        {
+            public string Name;
+            public bool Visible;
+            public bool Expanded;
+            public List<LayerSnapshot> Layers;
         }
 
         private sealed class MenuColors : ProfessionalColorTable
@@ -684,11 +719,12 @@ namespace SnapPin
 
             if (_editing)
             {
-                if (_tool == EditorTool.Mouse && _selectedLayer != null)
+                if (_tool == EditorTool.Mouse && (_selectedLayer != null || _selectedGroup != null))
                 {
                     if (e.KeyCode == Keys.Delete)
                     {
-                        DeleteLayer(_selectedLayer);
+                        if (_selectedGroup != null) DeleteGroup(_selectedGroup);
+                        else DeleteLayer(_selectedLayer);
                         e.Handled = true;
                         return;
                     }
@@ -697,7 +733,8 @@ namespace SnapPin
                     {
                         int dx = e.KeyCode == Keys.Left ? -1 : (e.KeyCode == Keys.Right ? 1 : 0);
                         int dy = e.KeyCode == Keys.Up ? -1 : (e.KeyCode == Keys.Down ? 1 : 0);
-                        NudgeSelectedLayer(dx, dy);
+                        if (_selectedGroup != null) NudgeSelectedGroup(dx, dy);
+                        else NudgeSelectedLayer(dx, dy);
                         e.Handled = true;
                         return;
                     }
@@ -812,6 +849,9 @@ namespace SnapPin
             _drawingEdit = false;
             _numberNext = 1;
             ClearLayers();
+            LayerGroup initialGroup = EnsureActiveGroup();
+            _selectedGroup = initialGroup;
+            _selectedLayer = null;
             foreach (Bitmap b in _editUndo) b.Dispose();
             _editUndo.Clear();
             _editUndoLayers.Clear();
@@ -847,6 +887,7 @@ namespace SnapPin
             _drawingEdit = false;
             _layerDragging = false;
             _layerResizing = false;
+            _layerRotating = false;
             Capture = false;
             DisposeMarkerLayer();
             ResetMarkerLineState();
@@ -1508,6 +1549,7 @@ namespace SnapPin
             if (_textInput != null)
                 DrawTextEditor(g);
 
+            DrawSelectedGroup(g);
             DrawSelectedLayer(g);
             DrawHoverInfo(g);
         }
@@ -1552,7 +1594,7 @@ namespace SnapPin
             if (_cursor.X < _sel.Left || _cursor.Y < _sel.Top ||
                 _cursor.X >= _sel.Right || _cursor.Y >= _sel.Bottom) return;
             if (_drawingEdit || _arrowGesture || _markerLineActive || _penLineActive ||
-                _layerDragging || _layerResizing) return;
+                _layerDragging || _layerResizing || _layerRotating) return;
 
             Point screenPoint = new Point(_screenBounds.X + _cursor.X, _screenBounds.Y + _cursor.Y);
             Point sourceOrigin = new Point(_screenBounds.X + _sel.Left, _screenBounds.Y + _sel.Top);
@@ -1765,6 +1807,11 @@ namespace SnapPin
             if (_tool == EditorTool.Mouse && _selectedLayer != null)
             {
                 int layerHandle = HitLayerHandle(e.Location);
+                if (layerHandle == 8)
+                {
+                    BeginLayerRotate(e.Location);
+                    return;
+                }
                 if (layerHandle >= 0)
                 {
                     BeginLayerResize(layerHandle, e.Location);
@@ -1902,6 +1949,12 @@ namespace SnapPin
                 Rectangle r = ResizeRect(_editResizeSourceSel, _editResizeHandle, dx, dy);
                 r = ClampSelection(r);
                 ApplySelectionBitmap(r, _editResizeSourceSel, _editResizeSourceWork);
+                return;
+            }
+
+            if (_layerRotating)
+            {
+                UpdateLayerRotate(e.Location);
                 return;
             }
 
@@ -2050,6 +2103,12 @@ namespace SnapPin
             if (_editResizing)
             {
                 FinishEditResize(e.Location);
+                return;
+            }
+
+            if (_layerRotating)
+            {
+                EndLayerRotate();
                 return;
             }
 
@@ -2240,6 +2299,7 @@ namespace SnapPin
                 case 2: case 6: return Cursors.SizeNESW;
                 case 1: case 5: return Cursors.SizeNS;
                 case 3: case 7: return Cursors.SizeWE;
+                case 8: return Cursors.Hand;
             }
             return Cursors.Default;
         }
@@ -2273,6 +2333,7 @@ namespace SnapPin
             if (_tool == EditorTool.Mouse)
             {
                 if (_layerDragging) Cursor = Cursors.SizeAll;
+                else if (_layerRotating) Cursor = Cursors.Hand;
                 else if (_layerResizing) Cursor = CursorForHandle(_layerResizeHandle);
                 else Cursor = HitLayer(p) != null ? Cursors.Hand : Cursors.Default;
                 return;
@@ -3200,37 +3261,69 @@ namespace SnapPin
             }
         }
 
-        private List<LayerSnapshot> SnapshotLayers()
+        private List<GroupSnapshot> SnapshotLayers()
         {
-            List<LayerSnapshot> list = new List<LayerSnapshot>();
-            foreach (AnnotLayer layer in _layers)
+            List<GroupSnapshot> list = new List<GroupSnapshot>();
+            foreach (LayerGroup group in _groups)
             {
-                LayerSnapshot s = new LayerSnapshot();
-                s.Name = layer.Name;
-                s.Content = layer.Content;
-                s.Bounds = layer.Bounds;
-                s.Visible = layer.Visible;
-                list.Add(s);
+                GroupSnapshot gs = new GroupSnapshot();
+                gs.Name = group.Name;
+                gs.Visible = group.Visible;
+                gs.Expanded = group.Expanded;
+                gs.Layers = new List<LayerSnapshot>();
+                foreach (AnnotLayer layer in group.Layers)
+                {
+                    LayerSnapshot s = new LayerSnapshot();
+                    s.Name = layer.Name;
+                    s.Content = layer.Content;
+                    s.Bounds = layer.Bounds;
+                    s.Visible = layer.Visible;
+                    s.Angle = layer.Angle;
+                    gs.Layers.Add(s);
+                }
+                list.Add(gs);
             }
             return list;
         }
 
-        private void RestoreLayers(List<LayerSnapshot> snapshot)
+        private void RestoreLayers(List<GroupSnapshot> snapshot)
         {
+            _groups.Clear();
             _layers.Clear();
             _selectedLayer = null;
+            _selectedGroup = null;
+            _activeGroup = null;
+            _layerDragging = false;
+            _layerResizing = false;
+            _layerRotating = false;
             if (snapshot != null)
             {
-                foreach (LayerSnapshot s in snapshot)
+                foreach (GroupSnapshot gs in snapshot)
                 {
-                    AnnotLayer layer = new AnnotLayer();
-                    layer.Name = s.Name;
-                    layer.Content = s.Content;
-                    layer.Bounds = s.Bounds;
-                    layer.Visible = s.Visible;
-                    _layers.Add(layer);
+                    LayerGroup group = new LayerGroup();
+                    group.Name = gs.Name;
+                    group.Visible = gs.Visible;
+                    group.Expanded = gs.Expanded;
+                    if (gs.Layers != null)
+                    {
+                        foreach (LayerSnapshot s in gs.Layers)
+                        {
+                            AnnotLayer layer = new AnnotLayer();
+                            layer.Name = s.Name;
+                            layer.Content = s.Content;
+                            layer.Bounds = s.Bounds;
+                            layer.Visible = s.Visible;
+                            layer.Angle = s.Angle;
+                            layer.Group = group;
+                            group.Layers.Add(layer);
+                        }
+                    }
+                    _groups.Add(group);
                 }
             }
+            if (_groups.Count > 0) _activeGroup = _groups[_groups.Count - 1];
+            _groupSeq = Math.Max(_groupSeq, _groups.Count);
+            SyncFlatLayers();
             RefreshLayerPanel();
         }
 
@@ -3244,16 +3337,73 @@ namespace SnapPin
             return baseName + " " + (++_layerSeq);
         }
 
+        private string NextGroupName()
+        {
+            return "图层组 " + (++_groupSeq);
+        }
+
+        private LayerGroup CreateGroup(string name)
+        {
+            LayerGroup group = new LayerGroup();
+            group.Name = name;
+            group.Visible = true;
+            group.Expanded = true;
+            _groups.Add(group);
+            _activeGroup = group;
+            return group;
+        }
+
+        private LayerGroup EnsureActiveGroup()
+        {
+            if (_activeGroup == null || !_groups.Contains(_activeGroup))
+            {
+                _activeGroup = _groups.Count == 0
+                    ? CreateGroup(NextGroupName())
+                    : _groups[_groups.Count - 1];
+            }
+            if (!_activeGroup.Visible) _activeGroup.Visible = true;
+            return _activeGroup;
+        }
+
+        private void SyncFlatLayers()
+        {
+            _layers.Clear();
+            foreach (LayerGroup group in _groups)
+            {
+                if (group == null) continue;
+                foreach (AnnotLayer layer in group.Layers)
+                {
+                    if (layer != null) _layers.Add(layer);
+                }
+            }
+        }
+
+        private bool IsLayerVisible(AnnotLayer layer)
+        {
+            if (layer == null || !layer.Visible) return false;
+            return layer.Group == null || layer.Group.Visible;
+        }
+
         private void ClearLayers()
         {
-            foreach (AnnotLayer layer in _layers)
+            foreach (LayerGroup group in _groups)
             {
-                if (layer.Content != null) layer.Content.Dispose();
+                foreach (AnnotLayer layer in group.Layers)
+                {
+                    if (layer.Content != null) layer.Content.Dispose();
+                }
             }
+            _groups.Clear();
             _layers.Clear();
             _selectedLayer = null;
+            _selectedGroup = null;
+            _activeGroup = null;
+            _layerRowTargets.Clear();
             _layerSeq = 0;
+            _groupSeq = 0;
             _layerDragging = false;
+            _layerResizing = false;
+            _layerRotating = false;
         }
 
         private void EndAnnotationAction()
@@ -3383,7 +3533,12 @@ namespace SnapPin
                 layer.Name = NextLayerName(tool);
                 layer.Content = content;
                 layer.Bounds = bounds;
-                _layers.Add(layer);
+                layer.Angle = 0f;
+                LayerGroup group = EnsureActiveGroup();
+                layer.Group = group;
+                group.Layers.Add(layer);
+                SyncFlatLayers();
+                _selectedGroup = null;
                 _selectedLayer = layer;
             }
             finally
@@ -3404,8 +3559,8 @@ namespace SnapPin
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 foreach (AnnotLayer layer in _layers)
                 {
-                    if (!layer.Visible || layer.Content == null) continue;
-                    g.DrawImage(layer.Content, layer.Bounds);
+                    if (!IsLayerVisible(layer) || layer.Content == null) continue;
+                    DrawLayerContent(g, layer);
                 }
             }
             Bitmap old = _work;
@@ -3413,50 +3568,106 @@ namespace SnapPin
             if (old != null) old.Dispose();
         }
 
+        private void DrawLayerContent(Graphics g, AnnotLayer layer)
+        {
+            if (layer == null || layer.Content == null) return;
+            Rectangle bounds = layer.Bounds;
+            GraphicsState state = g.Save();
+            if (Math.Abs(layer.Angle) > 0.01f)
+            {
+                PointF center = new PointF(bounds.X + bounds.Width / 2f,
+                    bounds.Y + bounds.Height / 2f);
+                g.TranslateTransform(center.X, center.Y);
+                g.RotateTransform(layer.Angle);
+                g.TranslateTransform(-center.X, -center.Y);
+            }
+            g.DrawImage(layer.Content, bounds);
+            g.Restore(state);
+        }
+
         private void BuildLayerPanel()
         {
             if (_layerPanel != null) return;
 
             LayerPanel panel = new LayerPanel();
-            panel.LayerSelected += delegate(int topIndex)
+            panel.RowSelected += delegate(int row)
             {
-                AnnotLayer layer = LayerFromTop(topIndex);
-                if (layer == null) return;
-                _selectedLayer = layer;
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
                 _tool = EditorTool.Mouse;
                 if (_optionsBar != null) _optionsBar.Visible = false;
                 Cursor = Cursors.Default;
+                if (target.IsGroup)
+                {
+                    _selectedGroup = target.Group;
+                    _selectedLayer = null;
+                    _activeGroup = target.Group;
+                }
+                else
+                {
+                    _selectedGroup = null;
+                    _selectedLayer = target.Layer;
+                    _activeGroup = target.Layer.Group;
+                }
                 UpdateToolButtons();
                 RefreshLayerPanel();
                 Invalidate();
             };
-            panel.VisibilityToggled += delegate(int topIndex)
+            panel.VisibilityToggled += delegate(int row)
             {
-                AnnotLayer layer = LayerFromTop(topIndex);
-                if (layer == null) return;
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
                 EndMarkerInteraction();
                 PushLayerUndo();
-                layer.Visible = !layer.Visible;
+                if (target.IsGroup)
+                {
+                    target.Group.Visible = !target.Group.Visible;
+                    if (!target.Group.Visible && _selectedLayer != null &&
+                        _selectedLayer.Group == target.Group)
+                    {
+                        _selectedLayer = null;
+                        _selectedGroup = target.Group;
+                    }
+                }
+                else if (target.Layer != null)
+                {
+                    target.Layer.Visible = !target.Layer.Visible;
+                }
                 RebuildWorkFromLayers();
                 RefreshLayerPanel();
                 PositionLayerPanel();
                 Invalidate();
             };
-            panel.DuplicateClicked += delegate { DuplicateSelectedLayer(); };
-            panel.DeleteClicked += delegate(int topIndex)
+            panel.ExpandToggled += delegate(int row)
             {
-                AnnotLayer layer = LayerFromTop(topIndex);
-                if (layer != null) DeleteLayer(layer);
+                LayerRowTarget target = RowTarget(row);
+                if (target == null || !target.IsGroup) return;
+                target.Group.Expanded = !target.Group.Expanded;
+                RefreshLayerPanel();
+                Invalidate();
             };
-            panel.MoveRequested += delegate(int topIndex, int delta)
+            panel.AddGroupClicked += delegate { AddLayerGroup(); };
+            panel.DuplicateClicked += delegate { DuplicateSelectedItem(); };
+            panel.DeleteClicked += delegate(int row)
             {
-                AnnotLayer layer = LayerFromTop(topIndex);
-                if (layer != null) MoveLayerOrder(layer, delta);
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
+                if (target.IsGroup) DeleteGroup(target.Group);
+                else if (target.Layer != null) DeleteLayer(target.Layer);
             };
-            panel.RenameRequested += delegate(int topIndex)
+            panel.MoveRequested += delegate(int row, int delta)
             {
-                AnnotLayer layer = LayerFromTop(topIndex);
-                if (layer != null) RenameLayer(layer);
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
+                if (target.IsGroup) MoveGroupOrder(target.Group, delta);
+                else if (target.Layer != null) MoveLayerOrder(target.Layer, delta);
+            };
+            panel.RenameRequested += delegate(int row)
+            {
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
+                if (target.IsGroup) RenameGroup(target.Group);
+                else if (target.Layer != null) RenameLayer(target.Layer);
             };
 
             _layerPanel = panel;
@@ -3465,30 +3676,61 @@ namespace SnapPin
             panel.BringToFront();
         }
 
-        private AnnotLayer LayerFromTop(int topIndex)
+        private LayerRowTarget RowTarget(int row)
         {
-            if (topIndex < 0 || topIndex >= _layers.Count) return null;
-            return _layers[_layers.Count - 1 - topIndex];
-        }
-
-        private int TopIndexOf(AnnotLayer layer)
-        {
-            int index = _layers.IndexOf(layer);
-            return index < 0 ? -1 : _layers.Count - 1 - index;
+            if (row < 0 || row >= _layerRowTargets.Count) return null;
+            return _layerRowTargets[row];
         }
 
         private void RefreshLayerPanel()
         {
             _cursor = new Point(-1, -1);
             if (_layerPanel == null) return;
-            List<string> names = new List<string>();
-            List<bool> visible = new List<bool>();
-            for (int i = _layers.Count - 1; i >= 0; i--)
+            List<LayerRowData> rows = new List<LayerRowData>();
+            _layerRowTargets.Clear();
+
+            for (int gi = _groups.Count - 1; gi >= 0; gi--)
             {
-                names.Add(_layers[i].Name);
-                visible.Add(_layers[i].Visible);
+                LayerGroup group = _groups[gi];
+                LayerRowData groupRow = new LayerRowData();
+                groupRow.Name = group.Name;
+                groupRow.Visible = group.Visible;
+                groupRow.IsGroup = true;
+                groupRow.Expanded = group.Expanded;
+                groupRow.HasChildren = group.Layers.Count > 0;
+                groupRow.IsActiveGroup = group == _activeGroup;
+                groupRow.ChildCount = group.Layers.Count;
+                rows.Add(groupRow);
+                LayerRowTarget groupTarget = new LayerRowTarget();
+                groupTarget.Group = group;
+                groupTarget.IsGroup = true;
+                _layerRowTargets.Add(groupTarget);
+
+                if (!group.Visible || !group.Expanded) continue;
+                for (int li = group.Layers.Count - 1; li >= 0; li--)
+                {
+                    AnnotLayer layer = group.Layers[li];
+                    LayerRowData layerRow = new LayerRowData();
+                    layerRow.Name = layer.Name;
+                    layerRow.Visible = layer.Visible;
+                    layerRow.IsGroup = false;
+                    rows.Add(layerRow);
+                    LayerRowTarget layerTarget = new LayerRowTarget();
+                    layerTarget.Group = group;
+                    layerTarget.Layer = layer;
+                    layerTarget.IsGroup = false;
+                    _layerRowTargets.Add(layerTarget);
+                }
             }
-            _layerPanel.SetRows(names, visible, TopIndexOf(_selectedLayer));
+
+            int selected = -1;
+            for (int i = 0; i < _layerRowTargets.Count; i++)
+            {
+                LayerRowTarget target = _layerRowTargets[i];
+                if (target.IsGroup && target.Group == _selectedGroup) { selected = i; break; }
+                if (!target.IsGroup && target.Layer == _selectedLayer) { selected = i; break; }
+            }
+            _layerPanel.SetRows(rows, selected);
             PositionLayerPanel();
         }
 
@@ -3506,9 +3748,14 @@ namespace SnapPin
             _layerPanel.Location = new Point(x, y);
         }
 
-        private void DuplicateSelectedLayer()
+        private void DuplicateSelectedItem()
         {
-            if (_selectedLayer == null) return;
+            if (_selectedGroup != null)
+            {
+                DuplicateGroup(_selectedGroup);
+                return;
+            }
+            if (_selectedLayer == null || _selectedLayer.Content == null) return;
             EndMarkerInteraction();
             PushLayerUndo();
             AnnotLayer copy = new AnnotLayer();
@@ -3518,10 +3765,62 @@ namespace SnapPin
                 _selectedLayer.Bounds.Y + 12,
                 _selectedLayer.Bounds.Width, _selectedLayer.Bounds.Height);
             copy.Visible = _selectedLayer.Visible;
-            int index = _layers.IndexOf(_selectedLayer);
-            _layers.Insert(index + 1, copy);
+            copy.Angle = _selectedLayer.Angle;
+            LayerGroup group = _selectedLayer.Group ?? EnsureActiveGroup();
+            copy.Group = group;
+            int index = group.Layers.IndexOf(_selectedLayer);
+            group.Layers.Insert(index >= 0 ? index + 1 : group.Layers.Count, copy);
+            SyncFlatLayers();
+            _selectedGroup = null;
             _selectedLayer = copy;
+            _activeGroup = group;
             RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void DuplicateGroup(LayerGroup group)
+        {
+            if (group == null) return;
+            EndMarkerInteraction();
+            PushLayerUndo();
+            LayerGroup copy = new LayerGroup();
+            copy.Name = group.Name + " 副本";
+            copy.Visible = group.Visible;
+            copy.Expanded = group.Expanded;
+            foreach (AnnotLayer layer in group.Layers)
+            {
+                if (layer.Content == null) continue;
+                AnnotLayer child = new AnnotLayer();
+                child.Name = layer.Name + " 副本";
+                child.Content = (Bitmap)layer.Content.Clone();
+                child.Bounds = new Rectangle(layer.Bounds.X + 12, layer.Bounds.Y + 12,
+                    layer.Bounds.Width, layer.Bounds.Height);
+                child.Visible = layer.Visible;
+                child.Angle = layer.Angle;
+                child.Group = copy;
+                copy.Layers.Add(child);
+            }
+            int index = _groups.IndexOf(group);
+            _groups.Insert(index + 1, copy);
+            _activeGroup = copy;
+            _selectedGroup = copy;
+            _selectedLayer = null;
+            SyncFlatLayers();
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void AddLayerGroup()
+        {
+            EndMarkerInteraction();
+            PushLayerUndo();
+            LayerGroup group = CreateGroup(NextGroupName());
+            _selectedGroup = group;
+            _selectedLayer = null;
+            _activeGroup = group;
+            SyncFlatLayers();
             RefreshLayerPanel();
             Invalidate();
         }
@@ -3541,14 +3840,49 @@ namespace SnapPin
             Invalidate();
         }
 
+        private void NudgeSelectedGroup(int dx, int dy)
+        {
+            if (_selectedGroup == null || (dx == 0 && dy == 0)) return;
+            EndMarkerInteraction();
+            PushLayerUndo();
+            foreach (AnnotLayer layer in _selectedGroup.Layers)
+            {
+                layer.Bounds = new Rectangle(layer.Bounds.X + dx, layer.Bounds.Y + dy,
+                    layer.Bounds.Width, layer.Bounds.Height);
+            }
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
         private void DeleteLayer(AnnotLayer layer)
         {
-            int index = _layers.IndexOf(layer);
+            if (layer == null || layer.Group == null) return;
+            int index = layer.Group.Layers.IndexOf(layer);
             if (index < 0) return;
             EndMarkerInteraction();
             PushLayerUndo();
-            _layers.RemoveAt(index);
+            layer.Group.Layers.RemoveAt(index);
             if (_selectedLayer == layer) _selectedLayer = null;
+            SyncFlatLayers();
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void DeleteGroup(LayerGroup group)
+        {
+            if (group == null) return;
+            int index = _groups.IndexOf(group);
+            if (index < 0) return;
+            EndMarkerInteraction();
+            PushLayerUndo();
+            _groups.RemoveAt(index);
+            if (_selectedGroup == group) _selectedGroup = null;
+            if (_selectedLayer != null && _selectedLayer.Group == group) _selectedLayer = null;
+            if (_activeGroup == group)
+                _activeGroup = _groups.Count > 0 ? _groups[_groups.Count - 1] : null;
+            SyncFlatLayers();
             RebuildWorkFromLayers();
             RefreshLayerPanel();
             Invalidate();
@@ -3556,16 +3890,38 @@ namespace SnapPin
 
         private void MoveLayerOrder(AnnotLayer layer, int delta)
         {
-            int index = _layers.IndexOf(layer);
-            if (index < 0 || delta == 0) return;
+            if (layer == null || layer.Group == null || delta == 0) return;
+            List<AnnotLayer> list = layer.Group.Layers;
+            int index = list.IndexOf(layer);
+            if (index < 0) return;
             int target = index - delta;
-            target = Math.Max(0, Math.Min(_layers.Count - 1, target));
+            target = Math.Max(0, Math.Min(list.Count - 1, target));
             if (target == index) return;
 
             EndMarkerInteraction();
             PushLayerUndo();
-            _layers.RemoveAt(index);
-            _layers.Insert(target, layer);
+            list.RemoveAt(index);
+            list.Insert(target, layer);
+            SyncFlatLayers();
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void MoveGroupOrder(LayerGroup group, int delta)
+        {
+            if (group == null || delta == 0) return;
+            int index = _groups.IndexOf(group);
+            if (index < 0) return;
+            int target = index - delta;
+            target = Math.Max(0, Math.Min(_groups.Count - 1, target));
+            if (target == index) return;
+
+            EndMarkerInteraction();
+            PushLayerUndo();
+            _groups.RemoveAt(index);
+            _groups.Insert(target, group);
+            SyncFlatLayers();
             RebuildWorkFromLayers();
             RefreshLayerPanel();
             Invalidate();
@@ -3575,25 +3931,55 @@ namespace SnapPin
         {
             if (layer == null) return;
             string value = Microsoft.VisualBasic.Interaction.InputBox(
-                "输入新的图层名称：", "重命名图层", layer.Name);
+                "输入新的控件名称：", "重命名控件", layer.Name);
             if (string.IsNullOrEmpty(value)) return;
             layer.Name = value.Trim();
             RefreshLayerPanel();
         }
 
+        private void RenameGroup(LayerGroup group)
+        {
+            if (group == null) return;
+            string value = Microsoft.VisualBasic.Interaction.InputBox(
+                "输入新的图层组名称：", "重命名图层组", group.Name);
+            if (string.IsNullOrEmpty(value)) return;
+            group.Name = value.Trim();
+            RefreshLayerPanel();
+        }
+
+        private static PointF LayerCenter(AnnotLayer layer)
+        {
+            Rectangle b = layer.Bounds;
+            return new PointF(b.X + b.Width / 2f, b.Y + b.Height / 2f);
+        }
+
+        private static PointF RotatePoint(PointF point, PointF center, float degrees)
+        {
+            if (Math.Abs(degrees) < 0.01f) return point;
+            double rad = degrees * Math.PI / 180.0;
+            float cos = (float)Math.Cos(rad);
+            float sin = (float)Math.Sin(rad);
+            float dx = point.X - center.X;
+            float dy = point.Y - center.Y;
+            return new PointF(center.X + dx * cos - dy * sin,
+                center.Y + dx * sin + dy * cos);
+        }
+
         private AnnotLayer HitLayer(Point client)
         {
             if (_sel.IsEmpty) return null;
-            Point rel = new Point(client.X - _sel.Left, client.Y - _sel.Top);
+            PointF rel = new PointF(client.X - _sel.Left, client.Y - _sel.Top);
             for (int i = _layers.Count - 1; i >= 0; i--)
             {
                 AnnotLayer layer = _layers[i];
-                if (!layer.Visible || layer.Content == null) continue;
+                if (!IsLayerVisible(layer) || layer.Content == null) continue;
                 Rectangle b = layer.Bounds;
-                if (!b.Contains(rel)) continue;
+                PointF local = RotatePoint(rel, LayerCenter(layer), -layer.Angle);
+                if (local.X < b.Left || local.X >= b.Right ||
+                    local.Y < b.Top || local.Y >= b.Bottom) continue;
 
-                int lx = rel.X - b.X;
-                int ly = rel.Y - b.Y;
+                int lx = (int)Math.Floor(local.X - b.X);
+                int ly = (int)Math.Floor(local.Y - b.Y);
                 int cw = layer.Content.Width;
                 int ch = layer.Content.Height;
                 if (cw <= 0 || ch <= 0 || b.Width <= 0 || b.Height <= 0) continue;
@@ -3614,12 +4000,15 @@ namespace SnapPin
         private AnnotLayer HitLayerBounds(Point client)
         {
             if (_sel.IsEmpty) return null;
-            Point rel = new Point(client.X - _sel.Left, client.Y - _sel.Top);
+            PointF rel = new PointF(client.X - _sel.Left, client.Y - _sel.Top);
             for (int i = _layers.Count - 1; i >= 0; i--)
             {
                 AnnotLayer layer = _layers[i];
-                if (!layer.Visible || layer.Content == null) continue;
-                if (layer.Bounds.Contains(rel)) return layer;
+                if (!IsLayerVisible(layer) || layer.Content == null) continue;
+                Rectangle b = layer.Bounds;
+                PointF local = RotatePoint(rel, LayerCenter(layer), -layer.Angle);
+                if (local.X >= b.Left && local.X < b.Right &&
+                    local.Y >= b.Top && local.Y < b.Bottom) return layer;
             }
             return null;
         }
@@ -3631,6 +4020,8 @@ namespace SnapPin
             _selectedLayer = hit;
             if (hit != null)
             {
+                _selectedGroup = null;
+                _activeGroup = hit.Group;
                 _layerDragging = true;
                 _layerDragPoint = e.Location;
                 _layerDragStartBounds = hit.Bounds;
@@ -3663,25 +4054,92 @@ namespace SnapPin
             if (!_layerResizing || _selectedLayer == null) return;
             int dx = point.X - _layerResizePoint.X;
             int dy = point.Y - _layerResizePoint.Y;
-            Rectangle r = ResizeRect(_layerResizeStartBounds, _layerResizeHandle, dx, dy);
+            float angle = -_selectedLayer.Angle;
+            float cos = (float)Math.Cos(angle * Math.PI / 180.0);
+            float sin = (float)Math.Sin(angle * Math.PI / 180.0);
+            int localDx = (int)Math.Round(dx * cos - dy * sin);
+            int localDy = (int)Math.Round(dx * sin + dy * cos);
+            Rectangle r = ResizeRect(_layerResizeStartBounds, _layerResizeHandle, localDx, localDy);
             if (r.Width < 4 || r.Height < 4) return;
             _selectedLayer.Bounds = r;
             RebuildWorkFromLayers();
             Invalidate();
         }
 
+        private void BeginLayerRotate(Point point)
+        {
+            if (_selectedLayer == null) return;
+            EndMarkerInteraction();
+            _layerRotating = true;
+            _layerResizing = false;
+            _layerDragging = false;
+            _layerRotateStartAngle = _selectedLayer.Angle;
+            _layerRotateCenter = LayerClientCenter(_selectedLayer);
+            _layerRotatePointerStart = PointerAngle(point, _layerRotateCenter);
+            PushLayerUndo();
+            Cursor = Cursors.Hand;
+            Capture = true;
+            Invalidate();
+        }
+
+        private static float PointerAngle(Point point, PointF center)
+        {
+            return (float)(Math.Atan2(point.Y - center.Y, point.X - center.X) * 180.0 / Math.PI);
+        }
+
+        private void UpdateLayerRotate(Point point)
+        {
+            if (!_layerRotating || _selectedLayer == null) return;
+            float delta = PointerAngle(point, _layerRotateCenter) - _layerRotatePointerStart;
+            if (IsShiftDown()) delta = (float)Math.Round(delta / 15f) * 15f;
+            float angle = _layerRotateStartAngle + delta;
+            while (angle < 0f) angle += 360f;
+            while (angle >= 360f) angle -= 360f;
+            _selectedLayer.Angle = angle;
+            RebuildWorkFromLayers();
+            Invalidate();
+        }
+
+        private void EndLayerRotate()
+        {
+            if (!_layerRotating) return;
+            _layerRotating = false;
+            Capture = false;
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
         private void DrawSelectedLayer(Graphics g)
         {
-            if (_selectedLayer == null || !_selectedLayer.Visible) return;
+            if (_selectedLayer == null || !IsLayerVisible(_selectedLayer)) return;
             Rectangle r = LayerClientRect(_selectedLayer);
+            PointF center = LayerClientCenter(_selectedLayer);
+            GraphicsState state = g.Save();
+            if (Math.Abs(_selectedLayer.Angle) > 0.01f)
+            {
+                g.TranslateTransform(center.X, center.Y);
+                g.RotateTransform(_selectedLayer.Angle);
+                g.TranslateTransform(-center.X, -center.Y);
+            }
+
             using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.4f))
             {
                 p.DashStyle = DashStyle.Dash;
                 g.DrawRectangle(p, r);
             }
 
-            if (_tool == EditorTool.Mouse && !_layerResizing)
+            if (_tool == EditorTool.Mouse && !_layerResizing && !_layerRotating)
             {
+                Rectangle rotate = LayerRotateHandleRect(_selectedLayer);
+                using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.2f))
+                    g.DrawLine(p, r.Left + r.Width / 2, r.Top, rotate.X + rotate.Width / 2, rotate.Bottom);
+                using (SolidBrush b = new SolidBrush(Color.White))
+                using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.3f))
+                {
+                    g.FillEllipse(b, rotate);
+                    g.DrawEllipse(p, rotate);
+                    g.DrawArc(p, rotate.X + 3, rotate.Y + 3, rotate.Width - 6, rotate.Height - 6, 20, 300);
+                }
                 Rectangle[] hs = LayerHandles(_selectedLayer);
                 using (SolidBrush b = new SolidBrush(Color.White))
                 using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.3f))
@@ -3693,12 +4151,54 @@ namespace SnapPin
                     }
                 }
             }
+            g.Restore(state);
+        }
+
+        private void DrawSelectedGroup(Graphics g)
+        {
+            if (_selectedGroup == null || !_selectedGroup.Visible) return;
+            Rectangle r = GroupClientBounds(_selectedGroup);
+            if (r.Width <= 0 || r.Height <= 0) return;
+            using (Pen p = new Pen(Color.FromArgb(115, 30, 136, 229), 1.2f))
+            {
+                p.DashStyle = DashStyle.Dot;
+                g.DrawRectangle(p, r);
+            }
+            using (SolidBrush brush = new SolidBrush(Color.FromArgb(115, 30, 136, 229)))
+                g.DrawString("组", _tipFont, brush, r.Left + 4, r.Top - 17);
+        }
+
+        private Rectangle GroupClientBounds(LayerGroup group)
+        {
+            Rectangle union = Rectangle.Empty;
+            if (group == null) return union;
+            foreach (AnnotLayer layer in group.Layers)
+            {
+                if (!IsLayerVisible(layer)) continue;
+                Rectangle r = LayerClientRect(layer);
+                if (r.Width <= 0 || r.Height <= 0) continue;
+                union = union.Width <= 0 ? r : Rectangle.Union(union, r);
+            }
+            return union;
         }
 
         private Rectangle LayerClientRect(AnnotLayer layer)
         {
             return new Rectangle(_sel.Left + layer.Bounds.X, _sel.Top + layer.Bounds.Y,
                 layer.Bounds.Width, layer.Bounds.Height);
+        }
+
+        private PointF LayerClientCenter(AnnotLayer layer)
+        {
+            Rectangle r = LayerClientRect(layer);
+            return new PointF(r.X + r.Width / 2f, r.Y + r.Height / 2f);
+        }
+
+        private Rectangle LayerRotateHandleRect(AnnotLayer layer)
+        {
+            Rectangle r = LayerClientRect(layer);
+            int cx = r.Left + r.Width / 2;
+            return new Rectangle(cx - 6, r.Top - 28, 12, 12);
         }
 
         private Rectangle[] LayerHandles(AnnotLayer layer)
@@ -3720,16 +4220,27 @@ namespace SnapPin
             };
         }
 
+        private static bool ContainsPoint(Rectangle r, PointF p)
+        {
+            return p.X >= r.Left && p.X <= r.Right && p.Y >= r.Top && p.Y <= r.Bottom;
+        }
+
         private int HitLayerHandle(Point p)
         {
-            if (_tool != EditorTool.Mouse || _selectedLayer == null || !_selectedLayer.Visible)
+            if (_tool != EditorTool.Mouse || _selectedLayer == null || !IsLayerVisible(_selectedLayer))
                 return -1;
+            PointF local = RotatePoint(new PointF(p.X, p.Y),
+                LayerClientCenter(_selectedLayer), -_selectedLayer.Angle);
+            Rectangle rotate = LayerRotateHandleRect(_selectedLayer);
+            rotate.Inflate(4, 4);
+            if (ContainsPoint(rotate, local)) return 8;
+
             Rectangle[] hs = LayerHandles(_selectedLayer);
             for (int i = 0; i < hs.Length; i++)
             {
                 Rectangle r = hs[i];
                 r.Inflate(3, 3);
-                if (r.Contains(p)) return i;
+                if (ContainsPoint(r, local)) return i;
             }
             return -1;
         }
@@ -3783,7 +4294,7 @@ namespace SnapPin
             if (_editUndo.Count == 0 || _work == null) return;
             Bitmap last = _editUndo[_editUndo.Count - 1];
             _editUndo.RemoveAt(_editUndo.Count - 1);
-            List<LayerSnapshot> layers = _editUndoLayers.Count > 0
+            List<GroupSnapshot> layers = _editUndoLayers.Count > 0
                 ? _editUndoLayers[_editUndoLayers.Count - 1] : null;
             if (_editUndoLayers.Count > 0) _editUndoLayers.RemoveAt(_editUndoLayers.Count - 1);
 
@@ -3812,7 +4323,7 @@ namespace SnapPin
             if (_editRedo.Count == 0 || _work == null) return;
             Bitmap next = _editRedo[_editRedo.Count - 1];
             _editRedo.RemoveAt(_editRedo.Count - 1);
-            List<LayerSnapshot> layers = _editRedoLayers.Count > 0
+            List<GroupSnapshot> layers = _editRedoLayers.Count > 0
                 ? _editRedoLayers[_editRedoLayers.Count - 1] : null;
             if (_editRedoLayers.Count > 0) _editRedoLayers.RemoveAt(_editRedoLayers.Count - 1);
 

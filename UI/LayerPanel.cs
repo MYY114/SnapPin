@@ -6,33 +6,43 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
+    /// <summary>图层组/控件的一行展示数据。组行可折叠，隐藏组只显示一个小图标。</summary>
+    internal sealed class LayerRowData
+    {
+        public string Name;
+        public bool Visible = true;
+        public bool IsGroup;
+        public bool Expanded = true;
+        public bool HasChildren;
+        public bool IsActiveGroup;
+        public int ChildCount;
+    }
+
     /// <summary>
-    /// 截图编辑器右侧的轻量图层面板：显示 / 隐藏、选择、重命名、复制、上下移动和删除。
-    /// 列表按“最上层在最前”显示；0 号行对应最上层。
+    /// 截图编辑器右侧的分组图层面板：
+    /// 组头显示名称、数量和显隐，子控件缩进显示；隐藏组折叠成小图标。
     /// </summary>
     internal sealed class LayerPanel : Control
     {
-        private sealed class Row
-        {
-            public string Name;
-            public bool Visible;
-        }
-
         private const int RowHeight = 28;
-        private const int HeaderHeight = 34;
+        private const int HeaderHeight = 38;
         private const int FooterHeight = 38;
         private const int VisibleRows = 7;
 
-        private readonly List<Row> _rows = new List<Row>();
+        private readonly List<LayerRowData> _rows = new List<LayerRowData>();
         private readonly Font _titleFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
         private readonly Font _rowFont = new Font("Microsoft YaHei UI", 9f);
+        private readonly Font _smallFont = new Font("Microsoft YaHei UI", 8f);
         private int _selected = -1;
         private int _scroll;
         private int _hoverRow = -1;
         private int _hoverButton = -1;
+        private bool _hoverAddGroup;
 
-        public event Action<int> LayerSelected;
+        public event Action<int> RowSelected;
         public event Action<int> VisibilityToggled;
+        public event Action<int> ExpandToggled;
+        public event Action AddGroupClicked;
         public event Action DuplicateClicked;
         public event Action<int> DeleteClicked;
         public event Action<int, int> MoveRequested;
@@ -46,28 +56,31 @@ namespace SnapPin
                      ControlStyles.ResizeRedraw, true);
             BackColor = Color.FromArgb(250, 250, 251);
             Font = _rowFont;
-            Width = 190;
-            Height = HeaderHeight + RowHeight * VisibleRows + FooterHeight;
+            Width = 208;
+            Height = HeaderHeight + RowHeight + FooterHeight;
             Cursor = Cursors.Default;
         }
 
         public int SelectedIndex { get { return _selected; } }
 
-        public void SetRows(IList<string> names, IList<bool> visible, int selected)
+        public void SetRows(IList<LayerRowData> rows, int selected)
         {
             _rows.Clear();
-            for (int i = 0; i < names.Count; i++)
+            if (rows != null)
             {
-                Row row = new Row();
-                row.Name = names[i] ?? "";
-                row.Visible = i < visible.Count ? visible[i] : true;
-                _rows.Add(row);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    LayerRowData row = rows[i];
+                    if (row == null) continue;
+                    _rows.Add(row);
+                }
             }
             _selected = selected;
             if (_selected < 0 || _selected >= _rows.Count) _selected = -1;
-            int rows = Math.Min(Math.Max(1, _rows.Count), VisibleRows);
-            Height = HeaderHeight + rows * RowHeight + FooterHeight;
+            int visible = Math.Min(Math.Max(1, _rows.Count), VisibleRows);
+            Height = HeaderHeight + visible * RowHeight + FooterHeight;
             ClampScroll();
+            EnsureVisible(_selected);
             Invalidate();
         }
 
@@ -106,15 +119,25 @@ namespace SnapPin
         private Rectangle EyeRect(int rowIndex)
         {
             Rectangle r = RowRect(rowIndex);
-            // 左侧眼睛区域整列都可点，避免小图标难以命中。
-            return new Rectangle(r.X, r.Y, 32, RowHeight - 1);
+            return new Rectangle(r.Right - 28, r.Y + 2, 24, RowHeight - 3);
+        }
+
+        private Rectangle ChevronRect(int rowIndex)
+        {
+            Rectangle r = RowRect(rowIndex);
+            return new Rectangle(r.X + 5, r.Y + 6, 16, 16);
+        }
+
+        private Rectangle AddGroupRect()
+        {
+            return new Rectangle(Width - 58, 7, 46, 22);
         }
 
         private int ButtonAt(Point p)
         {
             if (p.Y < Height - FooterHeight + 6) return -1;
             int x = 8;
-            int[] widths = { 30, 30, 30, 34, 46 };
+            int[] widths = { 34, 28, 28, 30, 42 };
             for (int i = 0; i < widths.Length; i++)
             {
                 if (p.X >= x && p.X <= x + widths[i] && p.Y >= Height - FooterHeight + 6 &&
@@ -148,14 +171,29 @@ namespace SnapPin
             }
 
             using (SolidBrush title = new SolidBrush(Color.FromArgb(43, 45, 49)))
-                g.DrawString("图层", _titleFont, title, 10, 9);
+                g.DrawString("图层", _titleFont, title, 10, 10);
+
+            int groupCount = 0;
+            for (int i = 0; i < _rows.Count; i++)
+                if (_rows[i].IsGroup) groupCount++;
             using (SolidBrush count = new SolidBrush(Color.FromArgb(135, 138, 143)))
-                g.DrawString(_rows.Count.ToString(), _rowFont, count, Width - 24, 12);
+                g.DrawString(groupCount + " 组", _smallFont, count, 10 + _titleFont.Height * 3, 13);
+
+            Rectangle add = AddGroupRect();
+            using (SolidBrush bg = new SolidBrush(_hoverAddGroup ? Color.FromArgb(226, 239, 255) : Color.FromArgb(244, 246, 249)))
+            using (Pen edge = new Pen(Color.FromArgb(205, 216, 230)))
+                g.FillRectangle(bg, add);
+            using (Pen edge = new Pen(Color.FromArgb(205, 216, 230)))
+                g.DrawRectangle(edge, add);
+            TextRenderer.DrawText(g, "+ 组", _smallFont, add,
+                Color.FromArgb(30, 110, 190),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
             int maxRow = Math.Min(_rows.Count, _scroll + VisibleRowCount);
             for (int i = _scroll; i < maxRow; i++)
             {
                 Rectangle r = RowRect(i);
+                LayerRowData row = _rows[i];
                 bool selected = i == _selected;
                 bool hover = i == _hoverRow && !selected;
                 if (selected)
@@ -165,38 +203,26 @@ namespace SnapPin
                     using (SolidBrush bg = new SolidBrush(Color.FromArgb(241, 244, 248)))
                         g.FillRectangle(bg, r);
 
-                // 眼睛图标；隐藏时加一条斜线。
-                Rectangle eye = EyeRect(i);
-                bool visible = _rows[i].Visible;
-                using (Pen p = new Pen(visible ? Color.FromArgb(60, 64, 70) : Color.FromArgb(160, 163, 168), 1f))
-                using (GraphicsPath eyePath = new GraphicsPath())
+                if (row.IsGroup && !row.Visible)
                 {
-                    eyePath.AddEllipse(eye.X, eye.Y + 3, eye.Width, eye.Height - 6);
-                    g.DrawPath(p, eyePath);
-                    using (SolidBrush pupil = new SolidBrush(p.Color))
-                        g.FillEllipse(pupil, eye.X + 6, eye.Y + 5, 5, 5);
-                }
-                if (!visible)
-                {
-                    using (Pen p = new Pen(Color.FromArgb(190, 85, 85), 1.2f))
-                        g.DrawLine(p, eye.X + 1, eye.Y + 12, eye.X + eye.Width - 1, eye.Y + 2);
+                    DrawHiddenGroupRow(g, r, row, i == _hoverRow);
+                    continue;
                 }
 
-                using (SolidBrush text = new SolidBrush(
-                    visible ? Color.FromArgb(38, 40, 44) : Color.FromArgb(165, 168, 173)))
-                {
-                    g.DrawString(_rows[i].Name, _rowFont, text,
-                        r.X + 32, r.Y + (RowHeight - _rowFont.Height) / 2f);
-                }
+                if (row.IsGroup)
+                    DrawGroupRow(g, r, row, i);
+                else
+                    DrawLayerRow(g, r, row);
+
+                DrawEye(g, EyeRect(i), row.Visible, i == _hoverRow);
             }
 
             if (_rows.Count == 0)
             {
                 using (SolidBrush empty = new SolidBrush(Color.FromArgb(155, 158, 163)))
-                    g.DrawString("暂无标注图层", _rowFont, empty, 10, HeaderHeight + 8);
+                    g.DrawString("暂无图层组", _rowFont, empty, 10, HeaderHeight + 8);
             }
 
-            // 滚轮滚动条（只在超过可见行时出现）。
             if (_rows.Count > VisibleRowCount)
             {
                 int area = RowAreaHeight;
@@ -207,9 +233,8 @@ namespace SnapPin
                     g.FillRectangle(thumb, Width - 5, thumbY, 2, barH);
             }
 
-            // 底栏按钮。
-            string[] labels = { "+", "↑", "↓", "×", "改名" };
-            int[] widths = { 30, 30, 30, 34, 46 };
+            string[] labels = { "复制", "↑", "↓", "×", "改名" };
+            int[] widths = { 34, 28, 28, 30, 42 };
             int x = 8;
             int y = Height - FooterHeight + 6;
             for (int i = 0; i < labels.Length; i++)
@@ -220,10 +245,108 @@ namespace SnapPin
                     g.FillRectangle(bg, br);
                 using (Pen edge = new Pen(Color.FromArgb(218, 221, 226)))
                     g.DrawRectangle(edge, br);
-                TextRenderer.DrawText(g, labels[i], _rowFont, br,
+                TextRenderer.DrawText(g, labels[i], _smallFont, br,
                     Color.FromArgb(70, 74, 80),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 x += widths[i] + 4;
+            }
+        }
+
+        private void DrawHiddenGroupRow(Graphics g, Rectangle r, LayerRowData row, bool hover)
+        {
+            Rectangle icon = new Rectangle(r.X + 10, r.Y + 5, 18, 18);
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(232, 235, 240)))
+                g.FillRectangle(fill, icon);
+            using (Pen p = new Pen(Color.FromArgb(150, 155, 162), 1f))
+            {
+                g.DrawRectangle(p, icon.X, icon.Y + 3, icon.Width - 1, icon.Height - 4);
+                g.DrawLine(p, icon.X + 4, icon.Y + 3, icon.X + 7, icon.Y + 1);
+                g.DrawLine(p, icon.X + 7, icon.Y + 1, icon.X + 12, icon.Y + 3);
+            }
+            using (Pen p = new Pen(Color.FromArgb(190, 85, 85), 1.3f))
+                g.DrawLine(p, icon.X + 2, icon.Bottom - 1, icon.Right - 1, icon.Y + 1);
+
+            if (hover)
+            {
+                using (SolidBrush text = new SolidBrush(Color.FromArgb(120, 124, 130)))
+                    g.DrawString(row.Name + "（已隐藏）", _smallFont, text,
+                        icon.Right + 8, r.Y + 7);
+            }
+        }
+
+        private void DrawGroupRow(Graphics g, Rectangle r, LayerRowData row, int index)
+        {
+            if (row.IsActiveGroup)
+            {
+                using (SolidBrush accent = new SolidBrush(Color.FromArgb(30, 136, 229)))
+                    g.FillRectangle(accent, r.X, r.Y + 4, 2, RowHeight - 8);
+            }
+
+            Rectangle chevron = ChevronRect(index);
+            using (Pen p = new Pen(Color.FromArgb(95, 100, 107), 1.2f))
+            {
+                if (row.Expanded)
+                {
+                    g.DrawLine(p, chevron.X + 4, chevron.Y + 6, chevron.X + 8, chevron.Y + 10);
+                    g.DrawLine(p, chevron.X + 8, chevron.Y + 10, chevron.X + 12, chevron.Y + 6);
+                }
+                else
+                {
+                    g.DrawLine(p, chevron.X + 5, chevron.Y + 5, chevron.X + 9, chevron.Y + 9);
+                    g.DrawLine(p, chevron.X + 9, chevron.Y + 9, chevron.X + 5, chevron.Y + 13);
+                }
+            }
+
+            Rectangle folder = new Rectangle(r.X + 26, r.Y + 6, 16, 16);
+            using (Pen p = new Pen(Color.FromArgb(130, 136, 144), 1f))
+            {
+                g.DrawRectangle(p, folder.X, folder.Y + 3, folder.Width - 1, folder.Height - 4);
+                g.DrawLine(p, folder.X + 3, folder.Y + 3, folder.X + 6, folder.Y + 1);
+                g.DrawLine(p, folder.X + 6, folder.Y + 1, folder.X + 10, folder.Y + 3);
+            }
+
+            using (SolidBrush text = new SolidBrush(row.Visible
+                ? Color.FromArgb(38, 40, 44) : Color.FromArgb(165, 168, 173)))
+                g.DrawString(row.Name, _rowFont, text, r.X + 48,
+                    r.Y + (RowHeight - _rowFont.Height) / 2f);
+
+            int childCount = row.ChildCount;
+            if (childCount > 0)
+            {
+                string countText = childCount.ToString();
+                using (SolidBrush count = new SolidBrush(Color.FromArgb(145, 149, 155)))
+                    g.DrawString(countText, _smallFont, count, r.Right - 52, r.Y + 8);
+            }
+        }
+
+        private void DrawLayerRow(Graphics g, Rectangle r, LayerRowData row)
+        {
+            Rectangle dot = new Rectangle(r.X + 24, r.Y + 10, 8, 8);
+            using (SolidBrush fill = new SolidBrush(row.Visible
+                ? Color.FromArgb(30, 136, 229) : Color.FromArgb(190, 194, 200)))
+                g.FillEllipse(fill, dot);
+
+            using (SolidBrush text = new SolidBrush(row.Visible
+                ? Color.FromArgb(38, 40, 44) : Color.FromArgb(165, 168, 173)))
+                g.DrawString(row.Name, _rowFont, text, r.X + 46,
+                    r.Y + (RowHeight - _rowFont.Height) / 2f);
+        }
+
+        private void DrawEye(Graphics g, Rectangle eye, bool visible, bool hover)
+        {
+            Color color = visible ? Color.FromArgb(60, 64, 70) : Color.FromArgb(160, 163, 168);
+            using (Pen p = new Pen(color, 1f))
+            using (GraphicsPath path = new GraphicsPath())
+            {
+                path.AddEllipse(eye.X + 4, eye.Y + 6, eye.Width - 10, eye.Height - 12);
+                g.DrawPath(p, path);
+                using (SolidBrush pupil = new SolidBrush(color))
+                    g.FillEllipse(pupil, eye.X + 10, eye.Y + 8, 5, 5);
+            }
+            if (!visible)
+            {
+                using (Pen p = new Pen(Color.FromArgb(190, 85, 85), 1.2f))
+                    g.DrawLine(p, eye.X + 2, eye.Bottom - 4, eye.Right - 2, eye.Y + 4);
             }
         }
 
@@ -245,6 +368,12 @@ namespace SnapPin
             if (e.Button != MouseButtons.Left) return;
             Focus();
 
+            if (AddGroupRect().Contains(e.Location))
+            {
+                if (AddGroupClicked != null) AddGroupClicked();
+                return;
+            }
+
             int button = ButtonAt(e.Location);
             if (button >= 0)
             {
@@ -259,21 +388,35 @@ namespace SnapPin
 
             int row = RowAt(e.Location);
             if (row < 0) return;
+            LayerRowData data = _rows[row];
+            if (data.IsGroup && !data.Visible)
+            {
+                if (VisibilityToggled != null) VisibilityToggled(row);
+                return;
+            }
             if (EyeRect(row).Contains(e.Location))
             {
                 if (VisibilityToggled != null) VisibilityToggled(row);
                 return;
             }
+            if (data.IsGroup && ChevronRect(row).Contains(e.Location))
+            {
+                if (ExpandToggled != null) ExpandToggled(row);
+                return;
+            }
             _selected = row;
-            if (LayerSelected != null) LayerSelected(row);
+            if (RowSelected != null) RowSelected(row);
             Invalidate();
         }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
+            if (AddGroupRect().Contains(e.Location)) return;
             int row = RowAt(e.Location);
-            if (row >= 0 && !EyeRect(row).Contains(e.Location) && RenameRequested != null)
+            if (row >= 0 && !EyeRect(row).Contains(e.Location) &&
+                !( _rows[row].IsGroup && ChevronRect(row).Contains(e.Location)) &&
+                RenameRequested != null)
                 RenameRequested(row);
         }
 
@@ -282,11 +425,13 @@ namespace SnapPin
             base.OnMouseMove(e);
             int row = RowAt(e.Location);
             int button = ButtonAt(e.Location);
-            if (row != _hoverRow || button != _hoverButton)
+            bool add = AddGroupRect().Contains(e.Location);
+            if (row != _hoverRow || button != _hoverButton || add != _hoverAddGroup)
             {
                 _hoverRow = row;
                 _hoverButton = button;
-                Cursor = button >= 0 || row >= 0 ? Cursors.Hand : Cursors.Default;
+                _hoverAddGroup = add;
+                Cursor = add || button >= 0 || row >= 0 ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
         }
@@ -294,10 +439,11 @@ namespace SnapPin
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (_hoverRow != -1 || _hoverButton != -1)
+            if (_hoverRow != -1 || _hoverButton != -1 || _hoverAddGroup)
             {
                 _hoverRow = -1;
                 _hoverButton = -1;
+                _hoverAddGroup = false;
                 Invalidate();
             }
         }
@@ -317,6 +463,7 @@ namespace SnapPin
             {
                 _titleFont.Dispose();
                 _rowFont.Dispose();
+                _smallFont.Dispose();
             }
             base.Dispose(disposing);
         }
