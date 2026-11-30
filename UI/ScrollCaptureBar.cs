@@ -1,20 +1,26 @@
 using System;
 using System.Drawing;
-using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>长截图的抓帧/拼接控制条。支持自动滚轮抓取和手动滚动两种模式。</summary>
+    /// <summary>长截图的抓帧/拼接控制条。支持自动/手动滚动，并可选择向下或向上拼接。</summary>
     internal sealed class ScrollCaptureBar : Form
     {
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
+        private static readonly Color PageBack = Color.FromArgb(247, 248, 250);
+        private static readonly Color Muted = Color.FromArgb(120, 126, 134);
+        private static readonly Color BorderColor = Color.FromArgb(214, 218, 224);
 
         private readonly Rectangle _rect;
         private readonly Label _status = new Label();
         private readonly Label _hint = new Label();
+        private readonly Label _directionLabel = new Label();
+        private readonly RadioButton _downRadio = new RadioButton();
+        private readonly RadioButton _upRadio = new RadioButton();
         private readonly Button _autoBtn = new Button();
         private readonly Button _manualBtn = new Button();
         private readonly Button _doneBtn = new Button();
@@ -22,27 +28,37 @@ namespace SnapPin
 
         private Bitmap _acc;
         private bool _running;
+        private bool _manualMode;
+        private bool _scrollUp;
         private int _frames;
         private int _noNew;
+        private bool _dragging;
+        private Point _dragOffset;
         private readonly System.Windows.Forms.Timer _manualTimer = new System.Windows.Forms.Timer();
         private readonly object _sync = new object();
         private bool _closed;
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
 
         public ScrollCaptureBar(Rectangle screenRect)
         {
             _rect = screenRect;
 
-            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             Text = "SnapPin 长截图";
-            BackColor = Color.FromArgb(32, 34, 38);
-            ForeColor = Color.White;
-            Font = new Font("Microsoft YaHei", 9f);
-            ClientSize = new Size(430, 116);
+            BackColor = PageBack;
+            ForeColor = Color.FromArgb(45, 48, 54);
+            Font = new Font("Microsoft YaHei UI", 9f);
+            ClientSize = new Size(620, 108);
+            KeyPreview = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
-            Point anchor = new Point(screenRect.Right - 430, screenRect.Bottom + 8);
+            Point anchor = new Point(screenRect.Right - ClientSize.Width, screenRect.Bottom + 8);
             Rectangle wa = Screen.FromRectangle(screenRect).WorkingArea;
             if (anchor.Y + Height > wa.Bottom) anchor.Y = screenRect.Top - Height - 8;
             if (anchor.X < wa.Left) anchor.X = wa.Left;
@@ -50,6 +66,65 @@ namespace SnapPin
             Location = anchor;
 
             BuildUi();
+            ApplyRoundedRegion();
+
+            MouseDown += DragStart;
+            MouseMove += DragMove;
+            MouseUp += DragEnd;
+            _status.MouseDown += DragStart;
+            _status.MouseMove += DragMove;
+            _status.MouseUp += DragEnd;
+            _hint.MouseDown += DragStart;
+            _hint.MouseMove += DragMove;
+            _hint.MouseUp += DragEnd;
+            _directionLabel.MouseDown += DragStart;
+            _directionLabel.MouseMove += DragMove;
+            _directionLabel.MouseUp += DragEnd;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                return cp;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (Pen pen = new Pen(Color.FromArgb(219, 223, 229)))
+                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+
+        private void ApplyRoundedRegion()
+        {
+            IntPtr h = CreateRoundRectRgn(0, 0, Width + 1, Height + 1, 12, 12);
+            Region old = Region;
+            Region = Region.FromHrgn(h);
+            if (old != null) old.Dispose();
+        }
+
+        private void DragStart(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            _dragging = true;
+            Point p = PointToClient(Cursor.Position);
+            _dragOffset = p;
+        }
+
+        private void DragMove(object sender, MouseEventArgs e)
+        {
+            if (!_dragging) return;
+            Point p = Cursor.Position;
+            Location = new Point(p.X - _dragOffset.X, p.Y - _dragOffset.Y);
+        }
+
+        private void DragEnd(object sender, MouseEventArgs e)
+        {
+            _dragging = false;
         }
 
         protected override void OnShown(EventArgs e)
@@ -61,39 +136,78 @@ namespace SnapPin
 
         private void BuildUi()
         {
-            _status.SetBounds(14, 10, 402, 20);
-            _status.Text = "选区 " + _rect.Width + " × " + _rect.Height + " · 准备就绪";
-            _status.ForeColor = Color.FromArgb(200, 200, 200);
+            _status.SetBounds(14, 10, 592, 20);
+            _status.Text = "长截图  ·  选区 " + _rect.Width + " × " + _rect.Height + "  准备就绪";
+            _status.ForeColor = Color.FromArgb(55, 58, 64);
+            _status.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
 
-            _hint.SetBounds(14, 32, 402, 20);
-            _hint.Text = "自动模式：光标停在被截窗口内，程序会自己滚轮并拼接";
-            _hint.ForeColor = Color.FromArgb(150, 150, 150);
+            _hint.SetBounds(14, 31, 592, 18);
+            _hint.ForeColor = Muted;
+            _hint.Font = new Font("Microsoft YaHei UI", 8.5f);
 
-            _autoBtn.SetBounds(14, 66, 100, 34);
+            _directionLabel.SetBounds(14, 64, 82, 24);
+            _directionLabel.Text = "滚动方向";
+            _directionLabel.ForeColor = Color.FromArgb(80, 86, 94);
+            _directionLabel.TextAlign = ContentAlignment.MiddleLeft;
+
+            _downRadio.SetBounds(98, 62, 72, 28);
+            _downRadio.Text = "向下";
+            _downRadio.TextAlign = ContentAlignment.MiddleCenter;
+            _downRadio.Appearance = Appearance.Button;
+            _downRadio.FlatStyle = FlatStyle.Flat;
+            _downRadio.FlatAppearance.BorderColor = BorderColor;
+            _downRadio.FlatAppearance.CheckedBackColor = Accent;
+            _downRadio.BackColor = Color.White;
+            _downRadio.ForeColor = Color.FromArgb(55, 58, 64);
+            _downRadio.Checked = true;
+            _downRadio.CheckedChanged += delegate
+            {
+                if (_downRadio.Checked)
+                {
+                    _scrollUp = false;
+                    UpdateDirectionStyle();
+                    UpdateHint();
+                }
+            };
+
+            _upRadio.SetBounds(174, 62, 72, 28);
+            _upRadio.Text = "向上";
+            _upRadio.TextAlign = ContentAlignment.MiddleCenter;
+            _upRadio.Appearance = Appearance.Button;
+            _upRadio.FlatStyle = FlatStyle.Flat;
+            _upRadio.FlatAppearance.BorderColor = BorderColor;
+            _upRadio.FlatAppearance.CheckedBackColor = Accent;
+            _upRadio.BackColor = Color.White;
+            _upRadio.ForeColor = Color.FromArgb(55, 58, 64);
+            _upRadio.CheckedChanged += delegate
+            {
+                if (_upRadio.Checked)
+                {
+                    _scrollUp = true;
+                    UpdateDirectionStyle();
+                    UpdateHint();
+                }
+            };
+
+            _autoBtn.SetBounds(264, 62, 100, 30);
             _autoBtn.Text = "自动滚动";
             StyleAccent(_autoBtn);
             _autoBtn.Click += delegate { StartAuto(); };
 
-            _manualBtn.SetBounds(122, 66, 100, 34);
+            _manualBtn.SetBounds(370, 62, 100, 30);
             _manualBtn.Text = "手动滚动";
-            _manualBtn.FlatStyle = FlatStyle.Flat;
-            _manualBtn.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
-            _manualBtn.ForeColor = Color.White;
+            StyleFlat(_manualBtn);
             _manualBtn.Click += delegate { StartManual(); };
 
-            _doneBtn.SetBounds(230, 66, 90, 34);
+            _doneBtn.SetBounds(478, 62, 58, 30);
             _doneBtn.Text = "完成";
             _doneBtn.Enabled = false;
-            _doneBtn.FlatStyle = FlatStyle.Flat;
-            _doneBtn.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
-            _doneBtn.ForeColor = Color.White;
+            StyleFlat(_doneBtn);
             _doneBtn.Click += delegate { Finish(); };
 
-            _cancelBtn.SetBounds(328, 66, 88, 34);
+            _cancelBtn.SetBounds(542, 62, 58, 30);
             _cancelBtn.Text = "取消";
-            _cancelBtn.FlatStyle = FlatStyle.Flat;
-            _cancelBtn.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
-            _cancelBtn.ForeColor = Color.FromArgb(220, 220, 220);
+            StyleFlat(_cancelBtn);
             _cancelBtn.Click += delegate
             {
                 _running = false;
@@ -102,6 +216,9 @@ namespace SnapPin
 
             Controls.Add(_status);
             Controls.Add(_hint);
+            Controls.Add(_directionLabel);
+            Controls.Add(_downRadio);
+            Controls.Add(_upRadio);
             Controls.Add(_autoBtn);
             Controls.Add(_manualBtn);
             Controls.Add(_doneBtn);
@@ -112,6 +229,8 @@ namespace SnapPin
 
             AcceptButton = _autoBtn;
             CancelButton = _cancelBtn;
+            UpdateDirectionStyle();
+            UpdateHint();
         }
 
         private static void StyleAccent(Button b)
@@ -120,6 +239,48 @@ namespace SnapPin
             b.FlatAppearance.BorderSize = 0;
             b.BackColor = Accent;
             b.ForeColor = Color.White;
+            b.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            b.Cursor = Cursors.Hand;
+        }
+
+        private static void StyleFlat(Button b)
+        {
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderColor = BorderColor;
+            b.FlatAppearance.BorderSize = 1;
+            b.BackColor = Color.White;
+            b.ForeColor = Color.FromArgb(55, 58, 64);
+            b.Font = new Font("Microsoft YaHei UI", 8.8f);
+            b.Cursor = Cursors.Hand;
+        }
+
+        private void UpdateDirectionStyle()
+        {
+            Color normalBack = Color.White;
+            Color normalFore = Color.FromArgb(55, 58, 64);
+
+            _downRadio.BackColor = _downRadio.Checked ? Accent : normalBack;
+            _downRadio.ForeColor = _downRadio.Checked ? Color.White : normalFore;
+            _upRadio.BackColor = _upRadio.Checked ? Accent : normalBack;
+            _upRadio.ForeColor = _upRadio.Checked ? Color.White : normalFore;
+            _downRadio.FlatAppearance.BorderSize = _downRadio.Checked ? 0 : 1;
+            _upRadio.FlatAppearance.BorderSize = _upRadio.Checked ? 0 : 1;
+        }
+
+        private void UpdateHint()
+        {
+            string direction = _scrollUp ? "向上" : "向下";
+            if (_running)
+            {
+                if (_manualMode)
+                    _hint.Text = "请自己向" + direction + "滚动目标窗口，拼接满意后点“完成”";
+                else
+                    _hint.Text = "光标请停在被截窗口内，自动" + direction + "滚动中…（Esc 可取消）";
+            }
+            else
+            {
+                _hint.Text = "自动模式：光标停在被截窗口内，程序会自己" + direction + "滚动并拼接";
+            }
         }
 
         // ───────── 自动模式 ─────────
@@ -128,10 +289,9 @@ namespace SnapPin
         {
             if (_running) return;
             _running = true;
-            _autoBtn.Enabled = false;
-            _manualBtn.Enabled = false;
-            _doneBtn.Enabled = true;
-            _hint.Text = "光标请停在被截窗口内，自动滚动中…（Esc 可取消）";
+            _manualMode = false;
+            SetRunningState();
+            UpdateHint();
 
             Task.Run((Action)AutoLoop);
         }
@@ -161,8 +321,9 @@ namespace SnapPin
                     cpt.X = center.X;
                     cpt.Y = center.Y;
                     IntPtr child = NativeMethods.WindowFromPoint(cpt);
-                    bool posted = NativeMethods.PostWheel(child, center.X, center.Y, -360);
-                    if (!posted) NativeMethods.ScrollWheel(-360);
+                    int delta = _scrollUp ? 480 : -480;
+                    bool posted = NativeMethods.PostWheel(child, center.X, center.Y, delta);
+                    if (!posted) NativeMethods.ScrollWheel(delta);
                     Thread.Sleep(420);
 
                     Bitmap frame = ScreenCapture.Capture(_rect);
@@ -170,7 +331,22 @@ namespace SnapPin
                     Bitmap current;
                     lock (_sync) current = _acc;
 
-                    match = StitchEngine.Analyze(current, frame);
+                    match = _scrollUp
+                        ? StitchEngine.AnalyzeUp(current, frame)
+                        : StitchEngine.Analyze(current, frame);
+
+                    // 有些程序只接受真实滚轮输入，PostMessage 不生效；此时补发一次 SendInput。
+                    if (match.SameAsPrevious || !match.HasNewContent)
+                    {
+                        frame.Dispose();
+                        NativeMethods.ScrollWheel(delta);
+                        Thread.Sleep(420);
+                        frame = ScreenCapture.Capture(_rect);
+                        match = _scrollUp
+                            ? StitchEngine.AnalyzeUp(current, frame)
+                            : StitchEngine.Analyze(current, frame);
+                    }
+
                     if (match.SameAsPrevious || !match.HasNewContent)
                     {
                         frame.Dispose();
@@ -180,7 +356,9 @@ namespace SnapPin
                     }
 
                     _noNew = 0;
-                    Bitmap merged = StitchEngine.Append(current, frame, match.Overlap);
+                    Bitmap merged = _scrollUp
+                        ? StitchEngine.AppendUp(current, frame, match.Overlap)
+                        : StitchEngine.Append(current, frame, match.Overlap);
                     frame.Dispose();
 
                     lock (_sync)
@@ -219,7 +397,8 @@ namespace SnapPin
         {
             int height = 0;
             lock (_sync) if (_acc != null) height = _acc.Height;
-            ReportText(string.Format("已拼接 {0} 帧 · 当前长度 {1} px · 继续滚动中…", _frames, height));
+            ReportText(string.Format("已拼接 {0} 帧 · 当前长度 {1} px · 继续{2}滚动中…",
+                _frames, height, _scrollUp ? "向上" : "向下"));
         }
 
         private void ReportText(string text)
@@ -245,10 +424,9 @@ namespace SnapPin
         {
             if (_running) return;
             _running = true;
-            _autoBtn.Enabled = false;
-            _manualBtn.Enabled = false;
-            _doneBtn.Enabled = true;
-            _hint.Text = "请自己滚动目标窗口，程序每 0.8 秒抓一帧并拼接";
+            _manualMode = true;
+            SetRunningState();
+            UpdateHint();
 
             try
             {
@@ -274,6 +452,15 @@ namespace SnapPin
             _manualTimer.Start();
         }
 
+        private void SetRunningState()
+        {
+            _autoBtn.Enabled = false;
+            _manualBtn.Enabled = false;
+            _downRadio.Enabled = false;
+            _upRadio.Enabled = false;
+            _doneBtn.Enabled = true;
+        }
+
         private void CaptureOnce()
         {
             if (!_running || _acc == null) return;
@@ -281,7 +468,9 @@ namespace SnapPin
             try
             {
                 Bitmap frame = ScreenCapture.Capture(_rect);
-                StitchEngine.MatchResult match = StitchEngine.Analyze(_acc, frame);
+                StitchEngine.MatchResult match = _scrollUp
+                    ? StitchEngine.AnalyzeUp(_acc, frame)
+                    : StitchEngine.Analyze(_acc, frame);
 
                 if (match.SameAsPrevious || !match.HasNewContent)
                 {
@@ -289,7 +478,9 @@ namespace SnapPin
                     return;
                 }
 
-                Bitmap merged = StitchEngine.Append(_acc, frame, match.Overlap);
+                Bitmap merged = _scrollUp
+                    ? StitchEngine.AppendUp(_acc, frame, match.Overlap)
+                    : StitchEngine.Append(_acc, frame, match.Overlap);
                 frame.Dispose();
                 _acc.Dispose();
                 _acc = merged;

@@ -48,7 +48,7 @@ namespace SnapPin
             double bestDiff = double.MaxValue;
 
             int maxK = Math.Min(h - 4, accH);
-            for (int k = maxK; k >= MinOverlap; k -= 2)
+            for (int k = maxK; k >= MinOverlap; k -= 4)
             {
                 double d = Score(acc, strideAcc, accH - k, frm, strideFrm, 0, k, w, 6);
                 if (d < bestDiff)
@@ -62,7 +62,7 @@ namespace SnapPin
             // 在最佳附近做 1 行精修
             if (bestK > 0)
             {
-                for (int k = Math.Max(MinOverlap, bestK - 3); k <= Math.Min(maxK, bestK + 3); k++)
+                for (int k = Math.Max(MinOverlap, bestK - 4); k <= Math.Min(maxK, bestK + 4); k++)
                 {
                     if (k == bestK) continue;
                     double d = Score(acc, strideAcc, accH - k, frm, strideFrm, 0, k, w, 2);
@@ -76,7 +76,71 @@ namespace SnapPin
 
             result.Overlap = bestK;
             result.Diff = bestDiff;
-            result.HasNewContent = bestK > 0 && bestDiff <= 26.0;
+            result.HasNewContent = bestK > 0 && bestK < h - 6 && bestDiff <= 26.0;
+            return result;
+        }
+
+        /// <summary>
+        /// 向上滚动时，新帧的底部与累积图的顶部重叠；新内容出现在帧的上方。
+        /// </summary>
+        public static MatchResult AnalyzeUp(Bitmap accumulated, Bitmap frame)
+        {
+            MatchResult result = new MatchResult();
+            if (accumulated == null || frame == null) return result;
+            if (accumulated.Width != frame.Width) return result;
+
+            int w = frame.Width;
+            int h = frame.Height;
+            int accH = accumulated.Height;
+            if (h < MinOverlap + 4 || accH < h) return result;
+
+            int strideAcc;
+            byte[] acc = ToBytes(accumulated, out strideAcc);
+            int strideFrm;
+            byte[] frm = ToBytes(frame, out strideFrm);
+
+            // 画面没有移动：累积图顶部与当前整帧一致。
+            double same = Score(acc, strideAcc, 0, frm, strideFrm, 0, h, w, 8);
+            if (same < 2.0)
+            {
+                result.SameAsPrevious = true;
+                result.Diff = same;
+                result.Overlap = h;
+                return result;
+            }
+
+            int bestK = -1;
+            double bestDiff = double.MaxValue;
+
+            int maxK = Math.Min(h - 4, accH);
+            for (int k = maxK; k >= MinOverlap; k -= 4)
+            {
+                double d = Score(acc, strideAcc, 0, frm, strideFrm, h - k, k, w, 6);
+                if (d < bestDiff)
+                {
+                    bestDiff = d;
+                    bestK = k;
+                }
+                if (bestDiff < 0.8) break;
+            }
+
+            if (bestK > 0)
+            {
+                for (int k = Math.Max(MinOverlap, bestK - 4); k <= Math.Min(maxK, bestK + 4); k++)
+                {
+                    if (k == bestK) continue;
+                    double d = Score(acc, strideAcc, 0, frm, strideFrm, h - k, k, w, 2);
+                    if (d < bestDiff)
+                    {
+                        bestDiff = d;
+                        bestK = k;
+                    }
+                }
+            }
+
+            result.Overlap = bestK;
+            result.Diff = bestDiff;
+            result.HasNewContent = bestK > 0 && bestK < h - 6 && bestDiff <= 26.0;
             return result;
         }
 
@@ -94,6 +158,23 @@ namespace SnapPin
                 Rectangle src = new Rectangle(0, overlap, frame.Width, add);
                 g.DrawImage(frame, new Rectangle(0, accumulated.Height, frame.Width, add),
                     src, GraphicsUnit.Pixel);
+            }
+            return merged;
+        }
+
+        /// <summary>把新帧接到累积图上方，返回新的位图（调用方负责释放旧的）。</summary>
+        public static Bitmap AppendUp(Bitmap accumulated, Bitmap frame, int overlap)
+        {
+            if (overlap < 0) overlap = 0;
+            int add = frame.Height - overlap;
+            if (add <= 0) return (Bitmap)accumulated.Clone();
+
+            Bitmap merged = new Bitmap(accumulated.Width, accumulated.Height + add, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(merged))
+            {
+                Rectangle src = new Rectangle(0, 0, frame.Width, add);
+                g.DrawImage(frame, new Rectangle(0, 0, frame.Width, add), src, GraphicsUnit.Pixel);
+                g.DrawImageUnscaled(accumulated, 0, add);
             }
             return merged;
         }
@@ -132,8 +213,9 @@ namespace SnapPin
         {
             if (aStartRow < 0 || bStartRow < 0) return double.MaxValue;
 
-            int rowStep = Math.Max(1, rows / Math.Max(1, sampleRows));
-            int colStep = Math.Max(1, width / 160) * 4;
+            // 尽量覆盖整块重叠区，避免只抽到空白行导致错误匹配。
+            int rowStep = Math.Max(2, rows / 300);
+            int colStep = Math.Max(8, (width / 300) * 4);
 
             long sum = 0;
             long count = 0;
