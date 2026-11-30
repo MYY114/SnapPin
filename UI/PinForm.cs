@@ -48,7 +48,7 @@ namespace SnapPin
             _bmp = image;
 
             FormBorderStyle = FormBorderStyle.None;
-            TopMost = true;
+            TopMost = AppSettings.Current.PinTopMost;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             DoubleBuffered = true;
@@ -163,7 +163,7 @@ namespace SnapPin
 
             ToolStripMenuItem alwaysTop = new ToolStripMenuItem("总在最前");
             alwaysTop.CheckOnClick = true;
-            alwaysTop.Checked = true;
+            alwaysTop.Checked = TopMost;
             alwaysTop.CheckedChanged += delegate { TopMost = alwaysTop.Checked; };
             menu.Items.Add(alwaysTop);
 

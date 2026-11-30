@@ -37,6 +37,15 @@ namespace SnapPin
         public bool AutoStart = false;
         public bool CaptureCursor = false;
         public int PinOpacity = 100;
+        public bool PinTopMost = true;
+
+        // 顶部挂载：没有独立快捷键，集中放在设置里配置。
+        public int MountWidth = 240;
+        public int MountMaxHeight = 300;
+        public int MountExpandDelay = 120;
+        public int MountCollapseDelay = 650;
+        public bool MountAutoTile = true;
+        public bool MountTopMost = true;
         public string LastRect = "";
         public string InkColor = "E53935";
         public int InkWidth = 3;
@@ -90,6 +99,25 @@ namespace SnapPin
                             int op;
                             if (int.TryParse(val, out op)) s.PinOpacity = Math.Max(20, Math.Min(100, op));
                             break;
+                        case "pin.topmost": s.PinTopMost = val != "0"; break;
+                        case "mount.width":
+                            int mw;
+                            if (int.TryParse(val, out mw)) s.MountWidth = Math.Max(140, Math.Min(520, mw));
+                            break;
+                        case "mount.maxheight":
+                            int mh;
+                            if (int.TryParse(val, out mh)) s.MountMaxHeight = Math.Max(120, Math.Min(600, mh));
+                            break;
+                        case "mount.expanddelay":
+                            int med;
+                            if (int.TryParse(val, out med)) s.MountExpandDelay = Math.Max(0, Math.Min(800, med));
+                            break;
+                        case "mount.collapsedelay":
+                            int mcd;
+                            if (int.TryParse(val, out mcd)) s.MountCollapseDelay = Math.Max(100, Math.Min(3000, mcd));
+                            break;
+                        case "mount.autotile": s.MountAutoTile = val != "0"; break;
+                        case "mount.topmost": s.MountTopMost = val != "0"; break;
                         case "ink.color": if (val.Length == 6) s.InkColor = val.ToUpperInvariant(); break;
                         case "ink.width":
                             int w;
@@ -131,6 +159,13 @@ namespace SnapPin
                 lines.Add("capture.cursor=" + (CaptureCursor ? "1" : "0"));
                 lines.Add("last.rect=" + LastRect);
                 lines.Add("pin.opacity=" + PinOpacity.ToString(CultureInfo.InvariantCulture));
+                lines.Add("pin.topmost=" + (PinTopMost ? "1" : "0"));
+                lines.Add("mount.width=" + MountWidth.ToString(CultureInfo.InvariantCulture));
+                lines.Add("mount.maxheight=" + MountMaxHeight.ToString(CultureInfo.InvariantCulture));
+                lines.Add("mount.expanddelay=" + MountExpandDelay.ToString(CultureInfo.InvariantCulture));
+                lines.Add("mount.collapsedelay=" + MountCollapseDelay.ToString(CultureInfo.InvariantCulture));
+                lines.Add("mount.autotile=" + (MountAutoTile ? "1" : "0"));
+                lines.Add("mount.topmost=" + (MountTopMost ? "1" : "0"));
                 lines.Add("ink.color=" + InkColor);
                 lines.Add("ink.width=" + InkWidth.ToString(CultureInfo.InvariantCulture));
                 File.WriteAllLines(FilePath, lines, Encoding.UTF8);

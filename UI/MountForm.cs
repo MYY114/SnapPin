@@ -17,6 +17,8 @@ namespace SnapPin
         private const int CollapsedHeight = 7;
         private const int MinPreviewWidth = 140;
         private const int MaxPreviewWidth = 520;
+        private const int MountGap = 8;
+        private const int RowStep = 9;
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
         private static readonly Color BarBack = Color.FromArgb(247, 248, 250);
         private static readonly List<MountForm> OpenMounts = new List<MountForm>();
@@ -24,9 +26,12 @@ namespace SnapPin
         private readonly Bitmap _bmp;
         private readonly Screen _screen;
         private readonly Timer _collapseTimer;
+        private readonly Timer _expandTimer;
         private ToolStripMenuItem _opacityItem;
         private ToolStripMenuItem _throughItem;
 
+        private int _layoutX = int.MinValue;
+        private int _layoutRow;
         private int _previewWidth = 240;
         private double _opacity = 1.0;
         private bool _clickThrough;
@@ -64,7 +69,7 @@ namespace SnapPin
             _screen = screen ?? Screen.PrimaryScreen;
 
             FormBorderStyle = FormBorderStyle.None;
-            TopMost = true;
+            TopMost = AppSettings.Current.MountTopMost;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             DoubleBuffered = true;
@@ -77,22 +82,31 @@ namespace SnapPin
             _previewWidth = InitialPreviewWidth();
 
             _collapseTimer = new Timer();
-            _collapseTimer.Interval = 650;
+            _collapseTimer.Interval = cfg.MountCollapseDelay;
             _collapseTimer.Tick += delegate
             {
                 if (!_draggingOut && !_menuOpen && !Bounds.Contains(Cursor.Position))
                     Collapse();
             };
 
+            _expandTimer = new Timer();
+            _expandTimer.Interval = Math.Max(1, cfg.MountExpandDelay);
+            _expandTimer.Tick += delegate
+            {
+                _expandTimer.Stop();
+                if (!_clickThrough && Bounds.Contains(Cursor.Position)) Expand();
+            };
+
             ClientSize = new Size(_previewWidth, CollapsedHeight);
-            PositionAtTop();
             BuildMenu();
             if (_opacity < 0.999) Opacity = _opacity;
 
             OpenMounts.Add(this);
+            RelayoutMounts(_screen);
             FormClosed += delegate
             {
                 OpenMounts.Remove(this);
+                RelayoutMounts(_screen);
                 if (_preferredDropEffect != null) _preferredDropEffect.Dispose();
                 if (_dragBitmap != null) _dragBitmap.Dispose();
             };
@@ -135,13 +149,7 @@ namespace SnapPin
         private int InitialPreviewWidth()
         {
             int available = Math.Max(200, _screen.WorkingArea.Width - 16);
-            int width = 240;
-            if (_bmp.Width > 0 && _bmp.Height > 0)
-            {
-                double ratio = (double)_bmp.Width / _bmp.Height;
-                if (ratio > 3.0) width = 320;
-                else if (ratio < 0.55) width = 180;
-            }
+            int width = Math.Max(MinPreviewWidth, Math.Min(MaxPreviewWidth, AppSettings.Current.MountWidth));
             return Math.Max(MinPreviewWidth, Math.Min(Math.Min(MaxPreviewWidth, available), width));
         }
 
@@ -150,19 +158,127 @@ namespace SnapPin
             int width = Math.Max(1, _previewWidth - 2);
             double ratio = (double)_bmp.Height / Math.Max(1, _bmp.Width);
             int height = (int)Math.Round(width * ratio);
-            return Math.Max(72, Math.Min(300, height)) + 2;
+            int max = Math.Max(120, Math.Min(600, AppSettings.Current.MountMaxHeight));
+            return Math.Max(72, Math.Min(max, height)) + 2;
         }
 
         private void PositionAtTop()
         {
             Rectangle wa = _screen.WorkingArea;
-            int x = wa.Left + (wa.Width - Width) / 2;
-            int y = wa.Top;
-            Location = new Point(x, y);
+            int x = _layoutX == int.MinValue ? wa.Left + (wa.Width - Width) / 2 : _layoutX;
+            Location = new Point(x, wa.Top + _layoutRow * RowStep);
+        }
+
+        /// <summary>
+        /// 把同一块屏幕上的挂载按挂载顺序在顶端居中平铺；一行放不下时自动换到下一行。
+        /// 关闭“自动平铺”或只有一个挂载时，仍保持居中叠放。
+        /// </summary>
+        internal static void RelayoutMounts(Screen screen)
+        {
+            if (screen == null) return;
+
+            List<MountForm> list = new List<MountForm>();
+            for (int i = 0; i < OpenMounts.Count; i++)
+            {
+                MountForm m = OpenMounts[i];
+                if (m.IsDisposed) continue;
+                if (m._screen.DeviceName == screen.DeviceName) list.Add(m);
+            }
+            if (list.Count == 0) return;
+
+            Rectangle wa = screen.WorkingArea;
+            int margin = 8;
+            int available = Math.Max(200, wa.Width - margin * 2);
+
+            if (list.Count == 1 || !AppSettings.Current.MountAutoTile)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    MountForm m = list[i];
+                    m._layoutRow = 0;
+                    m._layoutX = wa.Left + (wa.Width - m.Width) / 2;
+                    m.PositionAtTop();
+                }
+                return;
+            }
+
+            List<List<MountForm>> rows = new List<List<MountForm>>();
+            List<MountForm> row = new List<MountForm>();
+            int rowWidth = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                MountForm m = list[i];
+                int extra = m.Width + (row.Count > 0 ? MountGap : 0);
+                if (row.Count > 0 && rowWidth + extra > available)
+                {
+                    rows.Add(row);
+                    row = new List<MountForm>();
+                    rowWidth = 0;
+                    extra = m.Width;
+                }
+                row.Add(m);
+                rowWidth += extra;
+            }
+            if (row.Count > 0) rows.Add(row);
+
+            for (int r = 0; r < rows.Count; r++)
+            {
+                int total = -MountGap;
+                for (int i = 0; i < rows[r].Count; i++) total += rows[r][i].Width + MountGap;
+
+                int x = wa.Left + Math.Max(margin, (wa.Width - total) / 2);
+                for (int i = 0; i < rows[r].Count; i++)
+                {
+                    MountForm m = rows[r][i];
+                    m._layoutRow = r;
+                    m._layoutX = x;
+                    m.PositionAtTop();
+                    x += m.Width + MountGap;
+                }
+            }
+        }
+
+        /// <summary>设置保存后让已经打开的挂载立即套用新的延迟、总在最前和平铺方式。</summary>
+        internal static void ApplySettings()
+        {
+            AppSettings cfg = AppSettings.Current;
+            for (int i = 0; i < OpenMounts.Count; i++)
+            {
+                MountForm m = OpenMounts[i];
+                if (m.IsDisposed) continue;
+                m._collapseTimer.Interval = cfg.MountCollapseDelay;
+                m._expandTimer.Interval = Math.Max(1, cfg.MountExpandDelay);
+                m.TopMost = cfg.MountTopMost;
+                if (m._expanded)
+                {
+                    m.ClientSize = new Size(m._previewWidth, m.ExpandedHeight());
+                    m.UpdateRegion();
+                    m.Invalidate();
+                }
+            }
+
+            List<string> screens = new List<string>();
+            for (int i = 0; i < OpenMounts.Count; i++)
+            {
+                string name = OpenMounts[i]._screen.DeviceName;
+                if (!screens.Contains(name)) screens.Add(name);
+            }
+            for (int i = 0; i < screens.Count; i++)
+            {
+                for (int j = 0; j < Screen.AllScreens.Length; j++)
+                {
+                    if (Screen.AllScreens[j].DeviceName == screens[i])
+                    {
+                        RelayoutMounts(Screen.AllScreens[j]);
+                        break;
+                    }
+                }
+            }
         }
 
         private void Expand()
         {
+            if (_clickThrough) return;
             _collapseTimer.Stop();
             _expanded = true;
             ClientSize = new Size(_previewWidth, ExpandedHeight());
@@ -173,6 +289,7 @@ namespace SnapPin
 
         private void Collapse()
         {
+            _expandTimer.Stop();
             _collapseTimer.Stop();
             _expanded = false;
             ClientSize = new Size(_previewWidth, CollapsedHeight);
@@ -183,6 +300,7 @@ namespace SnapPin
 
         private void StartCollapse()
         {
+            _expandTimer.Stop();
             if (!_expanded || _draggingOut || _menuOpen) return;
             _collapseTimer.Stop();
             _collapseTimer.Start();
@@ -195,10 +313,10 @@ namespace SnapPin
             if (_expanded)
             {
                 ClientSize = new Size(_previewWidth, ExpandedHeight());
-                PositionAtTop();
                 UpdateRegion();
                 Invalidate();
             }
+            RelayoutMounts(_screen);
         }
 
         private void UpdateRegion()
@@ -288,20 +406,30 @@ namespace SnapPin
         protected override void OnMouseEnter(EventArgs e)
         {
             base.OnMouseEnter(e);
-            Expand();
+            // 穿透状态下鼠标不应该能唤醒挂载，哪怕系统仍把悬停消息送了进来。
+            if (_clickThrough) return;
+
             BringToFront();
+            _collapseTimer.Stop();
+            _expandTimer.Stop();
+            if (AppSettings.Current.MountExpandDelay <= 30) Expand();
+            else _expandTimer.Start();
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            _expandTimer.Stop();
+            if (_clickThrough) return;
             StartCollapse();
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (_clickThrough) return;
             if (e.Button != MouseButtons.Left) return;
+            _expandTimer.Stop();
             _collapseTimer.Stop();
             _dragArmed = true;
             _draggingOut = false;
@@ -312,7 +440,7 @@ namespace SnapPin
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (!_dragArmed || e.Button != MouseButtons.Left) return;
+            if (_clickThrough || !_dragArmed || e.Button != MouseButtons.Left) return;
             int dx = Math.Abs(e.X - _dragStart.X);
             int dy = Math.Abs(e.Y - _dragStart.Y);
             if (dx < 7 && dy < 7) return;
@@ -341,6 +469,7 @@ namespace SnapPin
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            if (_clickThrough) return;
             if (ModifierKeys == Keys.Control)
             {
                 _opacity += e.Delta > 0 ? 0.06 : -0.06;
@@ -490,7 +619,7 @@ namespace SnapPin
 
             ToolStripMenuItem alwaysTop = new ToolStripMenuItem("总在最前");
             alwaysTop.CheckOnClick = true;
-            alwaysTop.Checked = true;
+            alwaysTop.Checked = AppSettings.Current.MountTopMost;
             alwaysTop.CheckedChanged += delegate { TopMost = alwaysTop.Checked; };
             menu.Items.Add(alwaysTop);
 
@@ -506,6 +635,17 @@ namespace SnapPin
         {
             if (_clickThrough == enabled) return;
             _clickThrough = enabled;
+
+            // 开启穿透时立刻收起，并清掉悬停/拖动状态，避免缩略图一直挂着不消失。
+            if (enabled)
+            {
+                _expandTimer.Stop();
+                _dragArmed = false;
+                _draggingOut = false;
+                Capture = false;
+                Collapse();
+            }
+
             if (IsHandleCreated)
             {
                 UpdateStyles();

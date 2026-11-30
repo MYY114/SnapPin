@@ -442,6 +442,7 @@ namespace SnapPin
                 if (f.ShowDialog() == DialogResult.OK)
                 {
                     RegisterAll();
+                    MountForm.ApplySettings();
                     Toast("设置已保存，热键已重新注册。");
                 }
             }
