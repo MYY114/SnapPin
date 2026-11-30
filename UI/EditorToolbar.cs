@@ -585,22 +585,34 @@ namespace SnapPin
 
         private static void DrawMountIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // 顶部挂载：屏幕顶边 + 从顶部垂下来的小缩略图。
-            g.DrawLine(p, x + 1, y + 3, x + 17, y + 3);
-            using (GraphicsPath card = RoundedPath(
-                new RectangleF(x + 4, y + 6, 12, 10), 2f))
+            // 顶部挂载：一根横杆垂下两根吊线，下面吊着一只画框。
+            using (Pen rail = new Pen(p.Color, 1.9f))
+            {
+                rail.StartCap = LineCap.Round;
+                rail.EndCap = LineCap.Round;
+                g.DrawLine(rail, x + 0.8f, y + 2.6f, x + 17.2f, y + 2.6f);
+            }
+
+            g.DrawLine(p, x + 5.4f, y + 2.6f, x + 5.4f, y + 6f);
+            g.DrawLine(p, x + 12.6f, y + 2.6f, x + 12.6f, y + 6f);
+
+            using (GraphicsPath frame = RoundedPath(
+                new RectangleF(x + 2.6f, y + 6f, 12.8f, 10.2f), 1.4f))
             {
                 using (SolidBrush fill = new SolidBrush(Color.FromArgb(235, 244, 255)))
-                    g.FillPath(fill, card);
-                g.DrawPath(p, card);
+                    g.FillPath(fill, frame);
+                g.DrawPath(p, frame);
             }
-            g.DrawLine(p, x + 6, y + 6, x + 6, y + 4);
-            g.DrawLine(p, x + 14, y + 6, x + 14, y + 4);
-            using (SolidBrush br = new SolidBrush(c))
+
+            // 画框里的一笔小山，表明这是一张缩略图。
+            g.DrawLines(p, new PointF[]
             {
-                g.FillEllipse(br, x + 8, y + 9, 3, 3);
-                g.FillEllipse(br, x + 13, y + 9, 3, 3);
-            }
+                new PointF(x + 4.6f, y + 14.2f),
+                new PointF(x + 7.6f, y + 9.6f),
+                new PointF(x + 9.9f, y + 12.1f),
+                new PointF(x + 11.2f, y + 10.6f),
+                new PointF(x + 13.2f, y + 14.2f)
+            });
         }
 
         private static void DrawUndoIcon(Graphics g, Pen p, float x, float y, bool redo)

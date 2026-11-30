@@ -96,6 +96,7 @@ namespace SnapPin
         private bool _curveAdjusting;
         private float _curveBend = 0.34f;
         private bool _penLineMode;
+        private bool _eraserBoxMode;
         private bool _penLineActive;
         private bool _penLineStarted;
         private Point _penLineAnchor;
@@ -1060,6 +1061,13 @@ namespace SnapPin
                 UpdateOptionsBarState();
                 Invalidate();
             };
+            options.EraserBoxToggled += delegate(bool box)
+            {
+                EndMarkerInteraction();
+                _eraserBoxMode = box;
+                UpdateOptionsBarState();
+                Invalidate();
+            };
             options.WheelStep += delegate(int step) { AdjustBrush(step); };
 
             _optionsBar = options;
@@ -1454,6 +1462,7 @@ namespace SnapPin
             _optionsBar.TextOutline = _textOutline;
             _optionsBar.MarkerBrushMode = _markerBrushMode;
             _optionsBar.PenLineMode = _penLineMode;
+            _optionsBar.EraserBoxMode = _eraserBoxMode;
             _optionsBar.FontFamilyName = _fontFamily;
             _optionsBar.FontSize = _fontSize;
         }
@@ -1730,7 +1739,8 @@ namespace SnapPin
             if (_drawingEdit && (_tool == EditorTool.Rect || _tool == EditorTool.Ellipse ||
                                  _tool == EditorTool.RoundRect || _tool == EditorTool.Arrow ||
                                  _tool == EditorTool.DoubleArrow || _tool == EditorTool.ReverseArrow ||
-                                 _tool == EditorTool.CurvedArrow || _tool == EditorTool.Line))
+                                 _tool == EditorTool.CurvedArrow || _tool == EditorTool.Line ||
+                                 (_tool == EditorTool.Eraser && _eraserBoxMode)))
             {
                 DrawEditPreview(g);
             }
@@ -2043,6 +2053,20 @@ namespace SnapPin
                 Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
                 Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 
+            if (_tool == EditorTool.Eraser)
+            {
+                if (rect.Width < 1f || rect.Height < 1f) return;
+                using (SolidBrush veil = new SolidBrush(Color.FromArgb(38, 229, 57, 53)))
+                    g.FillRectangle(veil, rect);
+                using (Pen dash = new Pen(Color.FromArgb(229, 57, 53), 1.6f))
+                {
+                    dash.DashStyle = DashStyle.Dash;
+                    dash.DashCap = DashCap.Round;
+                    g.DrawRectangle(dash, rect.X, rect.Y, rect.Width, rect.Height);
+                }
+                return;
+            }
+
             if ((_tool == EditorTool.Rect || _tool == EditorTool.Ellipse ||
                  _tool == EditorTool.RoundRect) && (rect.Width < 1f || rect.Height < 1f))
                 return;
@@ -2187,7 +2211,8 @@ namespace SnapPin
                 return;
             }
 
-            if (IsShiftDown() && CanShiftStraightLine(_tool))
+            if (IsShiftDown() && CanShiftStraightLine(_tool) &&
+                !(_tool == EditorTool.Eraser && _eraserBoxMode))
             {
                 BeginShiftLine(rel);
                 return;
@@ -2253,7 +2278,7 @@ namespace SnapPin
 
             if (_tool == EditorTool.Pen) DrawPen(_last, rel);
             else if (_tool == EditorTool.Mosaic) PixelateAt(rel);
-            else if (_tool == EditorTool.Eraser) DrawEraser(rel);
+            else if (_tool == EditorTool.Eraser && !_eraserBoxMode) DrawEraser(rel);
 
             Invalidate();
         }
@@ -2409,8 +2434,11 @@ namespace SnapPin
             }
             else if (_tool == EditorTool.Eraser)
             {
-                DrawEraserLine(_last, rel);
-                _last = rel;
+                if (!_eraserBoxMode)
+                {
+                    DrawEraserLine(_last, rel);
+                    _last = rel;
+                }
             }
 
             Invalidate();
@@ -2552,6 +2580,7 @@ namespace SnapPin
 
             if (_tool == EditorTool.Eraser)
             {
+                if (_eraserBoxMode) CommitEraserBox(_p1, p2);
                 Invalidate();
                 return;
             }
@@ -3792,6 +3821,51 @@ namespace SnapPin
             EndAnnotationAction();
         }
 
+        /// <summary>选框擦除：把框内的标注抹掉，并生成一个可移动、可缩放的橡皮图层。</summary>
+        private void CommitEraserBox(Point a, Point b)
+        {
+            if (_work == null)
+            {
+                EndAnnotationAction();
+                return;
+            }
+
+            Rectangle rect = new Rectangle(
+                Math.Min(a.X, b.X), Math.Min(a.Y, b.Y),
+                Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
+            rect = Rectangle.Intersect(rect, new Rectangle(0, 0, _work.Width, _work.Height));
+
+            if (rect.Width < 2 || rect.Height < 2)
+            {
+                EndAnnotationAction();
+                return;
+            }
+
+            Bitmap source = _base != null && _base.Width == _work.Width && _base.Height == _work.Height
+                ? _base
+                : _work;
+            Bitmap content = source.Clone(rect, PixelFormat.Format32bppArgb);
+
+            AnnotLayer layer = new AnnotLayer();
+            layer.Name = NextLayerName(EditorTool.Eraser);
+            layer.Content = content;
+            layer.Bounds = rect;
+            layer.Angle = 0f;
+            layer.Tool = EditorTool.Eraser;
+            layer.InkColor = _ink;
+
+            LayerGroup group = EnsureActiveGroup();
+            layer.Group = group;
+            group.Layers.Add(layer);
+            SyncFlatLayers();
+            _selectedGroup = null;
+            _selectedLayer = layer;
+
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            EndAnnotationAction();
+        }
+
         private void AddLayerFromDiff(Bitmap before, EditorTool tool)
         {
             if (before == null || _work == null) return;
@@ -3946,7 +4020,25 @@ namespace SnapPin
                 g.RotateTransform(layer.Angle);
                 g.TranslateTransform(-center.X, -center.Y);
             }
-            g.DrawImage(layer.Content, bounds);
+
+            if (layer.Tool == EditorTool.Eraser && _base != null &&
+                _base.Width == _work.Width && _base.Height == _work.Height)
+            {
+                // 橡皮图层不保存画面，只按当前位置从原图取样，这样移动/缩放后仍精确露出底图。
+                Rectangle src = Rectangle.Intersect(
+                    new Rectangle(0, 0, _base.Width, _base.Height), bounds);
+                if (src.Width > 0 && src.Height > 0)
+                {
+                    Rectangle dst = new Rectangle(
+                        bounds.X + (src.X - bounds.X), bounds.Y + (src.Y - bounds.Y),
+                        src.Width, src.Height);
+                    g.DrawImage(_base, dst, src, GraphicsUnit.Pixel);
+                }
+            }
+            else
+            {
+                g.DrawImage(layer.Content, bounds);
+            }
             g.Restore(state);
         }
 

@@ -59,6 +59,7 @@ namespace SnapPin
         private const int ZonePenMode = 108;
         private const int ZoneBrushDot = 109;
         private const int ZoneTextOutline = 110;
+        private const int ZoneEraserMode = 111;
         private const int ZoneShapeBase = 120;
         private const int ZoneArrowBase = 130;
         private const int ZonePaletteBase = 150;
@@ -76,6 +77,7 @@ namespace SnapPin
         private bool _textOutline;
         private bool _markerBrushMode;
         private bool _penLineMode;
+        private bool _eraserBoxMode;
         private bool _attachedTop;
         private string _fontFamily = "Microsoft YaHei UI";
         private float _fontSize = 22f;
@@ -101,6 +103,7 @@ namespace SnapPin
         public event Action<bool> TextOutlineToggled;
         public event Action<bool> MarkerBrushToggled;
         public event Action<bool> PenLineToggled;
+        public event Action<bool> EraserBoxToggled;
         public event Action<int> WheelStep;
 
         public EditorOptionsBar()
@@ -252,6 +255,12 @@ namespace SnapPin
             set { if (_penLineMode != value) { _penLineMode = value; Invalidate(); } }
         }
 
+        public bool EraserBoxMode
+        {
+            get { return _eraserBoxMode; }
+            set { if (_eraserBoxMode != value) { _eraserBoxMode = value; Invalidate(); } }
+        }
+
         /// <summary>与主工具条拼成同一个圆角容器时，顶部不再画独立边框。</summary>
         public bool AttachedTop
         {
@@ -362,6 +371,7 @@ namespace SnapPin
         }
         private Rectangle RectMarkerMode { get { return new Rectangle(66, 0, 33, Height); } }
         private Rectangle RectPenMode { get { return new Rectangle(66, 0, 33, Height); } }
+        private Rectangle RectEraserMode { get { return new Rectangle(66, 0, 33, Height); } }
         private Rectangle RectBold { get { return new Rectangle(28, 0, 18, Height); } }
         private Rectangle RectItalic { get { return new Rectangle(46, 0, 18, Height); } }
         private Rectangle RectTextFill { get { return new Rectangle(64, 0, 18, Height); } }
@@ -426,6 +436,12 @@ namespace SnapPin
             {
                 if (RectWidth.Contains(p)) return ZoneWidth;
                 if (RectPenMode.Contains(p)) return ZonePenMode;
+                if (RectDash.Contains(p)) return ZoneDash;
+            }
+            else if (_kind == EditorOptionsKind.Eraser)
+            {
+                if (RectWidth.Contains(p)) return ZoneWidth;
+                if (RectEraserMode.Contains(p)) return ZoneEraserMode;
                 if (RectDash.Contains(p)) return ZoneDash;
             }
             else if (_kind != EditorOptionsKind.None)
@@ -493,6 +509,12 @@ namespace SnapPin
             {
                 DrawWidthButton(g, RectWidth);
                 DrawPenModeButton(g, RectPenMode);
+                DrawDashButton(g, RectDash);
+            }
+            else if (_kind == EditorOptionsKind.Eraser)
+            {
+                DrawWidthButton(g, RectWidth);
+                DrawEraserModeButton(g, RectEraserMode);
                 DrawDashButton(g, RectDash);
             }
             else if (_kind != EditorOptionsKind.None)
@@ -695,6 +717,47 @@ namespace SnapPin
         private void DrawPenModeButton(Graphics g, Rectangle r)
         {
             DrawModeButton(g, r, _penLineMode, _penLineMode, ZonePenMode);
+        }
+
+        private void DrawEraserModeButton(Graphics g, Rectangle r)
+        {
+            Rectangle box = Inset(r);
+            if (_eraserBoxMode) FillActive(g, box);
+            else if (_hover == ZoneEraserMode) FillHover(g, box);
+            Color c = _eraserBoxMode ? Color.White : IconColor;
+
+            using (Pen p = new Pen(c, 1.4f))
+            {
+                if (_eraserBoxMode)
+                {
+                    // 选框模式：一个虚线框，里面画一块橡皮。
+                    p.DashStyle = DashStyle.Dash;
+                    p.DashCap = DashCap.Round;
+                    g.DrawRectangle(p, r.X + 6, r.Y + 8, 21, 18);
+
+                    p.DashStyle = DashStyle.Solid;
+                    using (SolidBrush b = new SolidBrush(c))
+                        g.FillPolygon(b, new PointF[]
+                        {
+                            new PointF(r.X + 12, r.Y + 20),
+                            new PointF(r.X + 17, r.Y + 14),
+                            new PointF(r.X + 22, r.Y + 17),
+                            new PointF(r.X + 17, r.Y + 23)
+                        });
+                }
+                else
+                {
+                    // 画笔模式：斜放的橡皮 + 几粒碎屑。
+                    g.DrawPolygon(p, new PointF[]
+                    {
+                        new PointF(r.X + 8, r.Y + 22),
+                        new PointF(r.X + 15, r.Y + 11),
+                        new PointF(r.X + 24, r.Y + 17),
+                        new PointF(r.X + 17, r.Y + 27)
+                    });
+                    g.DrawLine(p, r.X + 11.5f, r.Y + 16.5f, r.X + 20.5f, r.Y + 22.5f);
+                }
+            }
         }
 
         private void DrawModeButton(Graphics g, Rectangle r, bool lineMode, bool active, int zone)
@@ -962,6 +1025,10 @@ namespace SnapPin
             {
                 if (PenLineToggled != null) PenLineToggled(!_penLineMode);
             }
+            else if (zone == ZoneEraserMode)
+            {
+                if (EraserBoxToggled != null) EraserBoxToggled(!_eraserBoxMode);
+            }
             else if (zone == ZoneBold)
             {
                 if (BoldToggled != null) BoldToggled(!_bold);
@@ -1034,6 +1101,8 @@ namespace SnapPin
                 return _markerBrushMode ? "当前：画笔模式（点击切换为折线）" : "当前：折线模式（点击切换为画笔）";
             if (zone == ZonePenMode)
                 return _penLineMode ? "当前：折线模式（点击切换为自由画笔）" : "当前：自由画笔（点击切换为折线）";
+            if (zone == ZoneEraserMode)
+                return _eraserBoxMode ? "当前：选框擦除（拖出一个框，框内被擦掉）" : "当前：画笔擦除（点击切换为选框擦除）";
             if (zone == ZoneBold) return "文字加粗";
             if (zone == ZoneItalic) return "文字斜体";
             if (zone == ZoneTextFill) return "文字底色";

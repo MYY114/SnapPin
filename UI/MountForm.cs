@@ -17,7 +17,7 @@ namespace SnapPin
         private const int CollapsedHeight = 7;
         private const int MinPreviewWidth = 140;
         private const int MaxPreviewWidth = 520;
-        private const int MountGap = 8;
+        private const int MountGap = 12;
         private const int RowStep = 9;
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
         private static readonly Color BarBack = Color.FromArgb(247, 248, 250);
@@ -27,6 +27,7 @@ namespace SnapPin
         private readonly Screen _screen;
         private readonly Timer _collapseTimer;
         private readonly Timer _expandTimer;
+        private readonly Timer _hoverTimer;
         private ToolStripMenuItem _opacityItem;
         private ToolStripMenuItem _throughItem;
 
@@ -94,7 +95,24 @@ namespace SnapPin
             _expandTimer.Tick += delegate
             {
                 _expandTimer.Stop();
-                if (!_clickThrough && Bounds.Contains(Cursor.Position)) Expand();
+                if (Bounds.Contains(Cursor.Position)) Expand();
+            };
+
+            // 穿透状态下窗体收不到鼠标消息，用轻量轮询模拟悬停：能展开预览，但点击仍穿透到下层。
+            _hoverTimer = new Timer();
+            _hoverTimer.Interval = 80;
+            _hoverTimer.Tick += delegate
+            {
+                if (!_clickThrough || !Visible) return;
+                if (Bounds.Contains(Cursor.Position))
+                {
+                    _collapseTimer.Stop();
+                    if (!_expanded) Expand();
+                }
+                else if (_expanded && !_menuOpen && !_collapseTimer.Enabled)
+                {
+                    StartCollapse();
+                }
             };
 
             ClientSize = new Size(_previewWidth, CollapsedHeight);
@@ -278,7 +296,6 @@ namespace SnapPin
 
         private void Expand()
         {
-            if (_clickThrough) return;
             _collapseTimer.Stop();
             _expanded = true;
             ClientSize = new Size(_previewWidth, ExpandedHeight());
@@ -636,14 +653,20 @@ namespace SnapPin
             if (_clickThrough == enabled) return;
             _clickThrough = enabled;
 
-            // 开启穿透时立刻收起，并清掉悬停/拖动状态，避免缩略图一直挂着不消失。
+            // 穿透时点击落到下层，但仍允许悬停展开预览：改用轮询判断光标，不接收鼠标点击。
             if (enabled)
             {
                 _expandTimer.Stop();
                 _dragArmed = false;
                 _draggingOut = false;
                 Capture = false;
-                Collapse();
+                _hoverTimer.Start();
+                if (Bounds.Contains(Cursor.Position)) Expand();
+            }
+            else
+            {
+                _hoverTimer.Stop();
+                if (!Bounds.Contains(Cursor.Position)) StartCollapse();
             }
 
             if (IsHandleCreated)
@@ -702,6 +725,14 @@ namespace SnapPin
             }
         }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (_hoverTimer == null) return;
+            if (Visible && _clickThrough) _hoverTimer.Start();
+            else if (!Visible) _hoverTimer.Stop();
+        }
+
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
@@ -713,6 +744,8 @@ namespace SnapPin
             if (disposing)
             {
                 _collapseTimer.Dispose();
+                _expandTimer.Dispose();
+                _hoverTimer.Dispose();
                 _bmp.Dispose();
                 if (_preferredDropEffect != null) _preferredDropEffect.Dispose();
                 if (_dragBitmap != null) _dragBitmap.Dispose();
