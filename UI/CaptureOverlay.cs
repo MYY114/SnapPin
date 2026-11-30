@@ -3864,6 +3864,9 @@ namespace SnapPin
             RebuildWorkFromLayers();
             RefreshLayerPanel();
             EndAnnotationAction();
+
+            // 擦完立即回到鼠标模式，方便直接拖动/缩放刚生成的橡皮图层。
+            EnterMouseMode();
         }
 
         private void AddLayerFromDiff(Bitmap before, EditorTool tool)
