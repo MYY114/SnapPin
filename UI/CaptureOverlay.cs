@@ -78,6 +78,8 @@ namespace SnapPin
         private Rectangle _editResizeSourceSel;
         private Bitmap _editResizeSourceWork;
         private Point _editResizePoint;
+        private bool _chromePanelWasVisible;
+        private bool _chromePanelButtonWasVisible;
         private Point _p1;
         private Point _p2;
         private Point _last;
@@ -436,7 +438,9 @@ namespace SnapPin
                 g.DrawLine(cross, 0, _cursor.Y, ClientSize.Width, _cursor.Y);
             }
 
-            DrawMagnifier(g);
+            // 拖动/移动/调整选区期间跳过放大镜绘制，让框选拖动更跟手。
+            if (!_dragging && !_moving && !_resizing)
+                DrawMagnifier(g);
         }
 
         private void DrawDimAround(Graphics g)
@@ -1512,15 +1516,66 @@ namespace SnapPin
 
         private void HideEditChrome()
         {
+            HideEditChrome(true);
+        }
+
+        private void HideEditChrome(bool hideLayerPanel)
+        {
             if (_toolbar != null) _toolbar.Visible = false;
             if (_optionsBar != null) _optionsBar.Visible = false;
+
+            // 拖动选区边界期间图层面板（或收起小按钮）也一起隐藏，
+            // 避免面板盖住四角手柄、吃掉鼠标事件或跟随移动产生拖影。
+            if (hideLayerPanel && _layerPanel != null)
+            {
+                _chromePanelWasVisible = _layerPanel.Visible;
+                if (_chromePanelWasVisible)
+                {
+                    _layerPanel.Visible = false;
+                    Invalidate(_layerPanel.Bounds);
+                }
+            }
+            if (hideLayerPanel && _layerPanelButton != null)
+            {
+                _chromePanelButtonWasVisible = _layerPanelButton.Visible;
+                if (_chromePanelButtonWasVisible)
+                {
+                    _layerPanelButton.Visible = false;
+                    Invalidate(_layerPanelButton.Bounds);
+                }
+            }
             Invalidate();
         }
 
         private void ShowEditChrome()
         {
+            ShowEditChrome(true);
+        }
+
+        private void ShowEditChrome(bool restoreLayerPanel)
+        {
             if (_toolbar != null) _toolbar.Visible = true;
             ShowOptionsForTool();
+
+            if (restoreLayerPanel && _layerPanel != null)
+            {
+                if (_chromePanelWasVisible)
+                {
+                    _layerPanel.Visible = true;
+                    _layerPanel.BringToFront();
+                }
+                _chromePanelWasVisible = false;
+            }
+            if (restoreLayerPanel && _layerPanelButton != null)
+            {
+                if (_chromePanelButtonWasVisible)
+                {
+                    _layerPanelButton.Visible = true;
+                    _layerPanelButton.BringToFront();
+                }
+                _chromePanelButtonWasVisible = false;
+            }
+            PositionToolbar();
         }
 
         private void PositionToolbar()
@@ -1753,9 +1808,28 @@ namespace SnapPin
             using (SolidBrush dim = new SolidBrush(Color.FromArgb(115, 0, 0, 0)))
                 g.FillRectangle(dim, ClientRectangle);
 
-            g.DrawImageUnscaled(_work, _sel.Location);
-            if (_markerLayer != null)
-                DrawMarkerLayerAt(g, new Rectangle(_sel.X, _sel.Y, _work.Width, _work.Height), 80f / 255f);
+            if (_editResizing)
+            {
+                // Snipaste 式：拖动边界期间画面保持 1:1，不做拉伸缩放。
+                // 先画新选区对应的屏幕原始内容，再把旧画面（含标注）平铺到
+                // 原相对位置；超出新选区的部分被裁剪。松手后才重采样贴合。
+                Rectangle clip = _sel;
+                System.Drawing.Drawing2D.GraphicsState state = g.Save();
+                g.SetClip(clip, System.Drawing.Drawing2D.CombineMode.Replace);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(_screen, clip, clip.X, clip.Y, clip.Width, clip.Height,
+                    GraphicsUnit.Pixel);
+                int offX = _editResizeSourceSel.X - _sel.X;
+                int offY = _editResizeSourceSel.Y - _sel.Y;
+                g.DrawImageUnscaled(_work, _sel.X + offX, _sel.Y + offY);
+                g.Restore(state);
+            }
+            else
+            {
+                g.DrawImageUnscaled(_work, _sel.Location);
+                if (_markerLayer != null)
+                    DrawMarkerLayerAt(g, new Rectangle(_sel.X, _sel.Y, _work.Width, _work.Height), 80f / 255f);
+            }
 
             using (Pen border = new Pen(Accent, 1f))
                 g.DrawRectangle(border, _sel.X, _sel.Y, _sel.Width - 1, _sel.Height - 1);
@@ -1772,16 +1846,23 @@ namespace SnapPin
                 DrawEditPreview(g);
             }
 
-            DrawMarkerLinePreview(g);
-            DrawPenLinePreview(g);
-            DrawArrowPreview(g);
-            DrawShiftLinePreview(g);
+            if (!_editResizing)
+            {
+                DrawMarkerLinePreview(g);
+                DrawPenLinePreview(g);
+                DrawArrowPreview(g);
+                DrawShiftLinePreview(g);
+            }
 
             if (_textInput != null)
                 DrawTextEditor(g);
 
-            DrawSelectedGroup(g);
-            DrawSelectedLayer(g);
+            if (!_editResizing)
+            {
+                // 拖动边界期间图层坐标尚未同步，跳过选中框/手柄绘制，避免错位视觉。
+                DrawSelectedGroup(g);
+                DrawSelectedLayer(g);
+            }
             DrawHoverInfo(g);
         }
 
@@ -1943,6 +2024,7 @@ namespace SnapPin
             }
 
             if (!_editing || _work == null || _textInput != null) return;
+            if (_editResizing) return;
             if (_cursor.X < _sel.Left || _cursor.Y < _sel.Top ||
                 _cursor.X >= _sel.Right || _cursor.Y >= _sel.Bottom) return;
             if (_drawingEdit || _arrowGesture || _markerLineActive || _penLineActive ||
@@ -2332,7 +2414,13 @@ namespace SnapPin
                 int dy = e.Y - _editResizePoint.Y;
                 Rectangle r = ResizeRect(_editResizeSourceSel, _editResizeHandle, dx, dy);
                 r = ClampSelection(r);
-                ApplySelectionBitmap(r, _editResizeSourceSel, _editResizeSourceWork);
+                if (r == _sel) return;
+
+                // 拖动过程只更新选区矩形并做拉伸预览（DrawEditScene 里处理），
+                // 不做位图重采样，松手时由 FinishEditResize 一次性重采样，
+                // 避免每帧克隆大位图导致的卡顿和面板拖影。
+                _sel = r;
+                Invalidate();
                 return;
             }
 
@@ -2751,14 +2839,17 @@ namespace SnapPin
 
         private void FinishEditResize(Point p)
         {
-            if (_editResizeSourceWork != null)
-            {
-                _editResizeSourceWork.Dispose();
-                _editResizeSourceWork = null;
-            }
+            Bitmap source = _editResizeSourceWork;
+            _editResizeSourceWork = null;
             _editResizing = false;
             _editResizeHandle = -1;
             Capture = false;
+
+            // 松手时一次性重采样：把拖动开始时的画面贴合到最终选区。
+            if (source != null && _sel != _editResizeSourceSel)
+                ApplySelectionBitmap(_sel, _editResizeSourceSel, source);
+            if (source != null) source.Dispose();
+
             ShowEditChrome();
             UpdateEditCursor(p);
             Invalidate();
@@ -2834,10 +2925,10 @@ namespace SnapPin
             if (r == _sel) return;
 
             Bitmap source = (Bitmap)_work.Clone();
-            HideEditChrome();
+            HideEditChrome(false);
             ApplySelectionBitmap(r, _sel, source);
             source.Dispose();
-            ShowEditChrome();
+            ShowEditChrome(false);
             UpdateEditCursor(p);
         }
 
@@ -4486,10 +4577,26 @@ namespace SnapPin
             if (_layerPanel == null) return;
             int w = _layerPanel.Width;
             int h = _layerPanel.Height;
+
+            // 优先选区右侧；放不下放左侧；左右都放不下（选区贴屏幕左缘且很宽）
+            // 就放到选区底部下方，底部不够再放上方，避免面板直接盖住选区左下角。
             int x = _sel.Right + 8;
-            if (x + w > ClientSize.Width - 8) x = _sel.Left - w - 8;
-            if (x < 8) x = 8;
             int y = _sel.Top;
+            if (x + w > ClientSize.Width - 8)
+            {
+                x = _sel.Left - w - 8;
+                if (x < 8)
+                {
+                    x = _sel.Right - w;
+                    if (x < 8) x = 8;
+                    y = _sel.Bottom + 7;
+                    if (y + h > ClientSize.Height - 8)
+                    {
+                        y = _sel.Top - h - 7;
+                        if (y < 8) y = 8;
+                    }
+                }
+            }
             if (y + h > ClientSize.Height - 8) y = ClientSize.Height - h - 8;
             if (y < 8) y = 8;
             _layerPanel.Location = new Point(x, y);
