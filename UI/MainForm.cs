@@ -126,7 +126,11 @@ namespace SnapPin
             _tray.Text = "SnapPin 截图贴图";
             _tray.ContextMenuStrip = menu;
             _tray.Visible = true;
-            _tray.DoubleClick += delegate { ShowSettings(); };
+            _tray.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                // 左键单击托盘图标直接进入区域截图；右键继续弹出菜单。
+                if (e.Button == MouseButtons.Left) DoCapture(CaptureMode.Rect);
+            };
         }
 
         private void RefreshMenuText()

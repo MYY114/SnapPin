@@ -37,6 +37,10 @@ namespace SnapPin
         private readonly System.Windows.Forms.Timer _manualTimer = new System.Windows.Forms.Timer();
         private readonly object _sync = new object();
         private bool _closed;
+        private Task _autoTask;
+        private bool _enterHotkeyRegistered;
+
+        private const int EnterHotkeyId = 0x5345;
 
         [DllImport("gdi32.dll")]
         private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
@@ -275,7 +279,7 @@ namespace SnapPin
                 if (_manualMode)
                     _hint.Text = "请自己向" + direction + "滚动目标窗口，拼接满意后点“完成”";
                 else
-                    _hint.Text = "光标请停在被截窗口内，自动" + direction + "滚动中…（Esc 可取消）";
+                    _hint.Text = "光标请停在被截窗口内，自动" + direction + "滚动中…（Enter 停止并编辑，Esc 取消）";
             }
             else
             {
@@ -292,8 +296,63 @@ namespace SnapPin
             _manualMode = false;
             SetRunningState();
             UpdateHint();
+            TryRegisterEnterHotkey();
 
-            Task.Run((Action)AutoLoop);
+            _autoTask = Task.Run((Action)AutoLoop);
+        }
+
+        private void TryRegisterEnterHotkey()
+        {
+            if (_enterHotkeyRegistered || !IsHandleCreated) return;
+            try
+            {
+                // 自动滚动时目标窗口会拿到前台焦点，必须用全局热键才能收到 Enter。
+                _enterHotkeyRegistered = NativeMethods.RegisterHotKey(
+                    Handle, EnterHotkeyId, 0, (uint)Keys.Enter);
+            }
+            catch
+            {
+                _enterHotkeyRegistered = false;
+            }
+        }
+
+        private void UnregisterEnterHotkey()
+        {
+            if (!_enterHotkeyRegistered) return;
+            _enterHotkeyRegistered = false;
+            try { NativeMethods.UnregisterHotKey(Handle, EnterHotkeyId); }
+            catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == EnterHotkeyId)
+            {
+                if (_running) StopAutoAndFinish();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if ((keyData & Keys.KeyCode) == Keys.Enter && _running)
+            {
+                StopAutoAndFinish();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void StopAutoAndFinish()
+        {
+            if (!_running) return;
+            _running = false;
+            _manualTimer.Stop();
+            _status.Text = "已停止滚动，正在进入编辑…";
+            UpdateHint();
+            _hint.Text = "已停止自动滚动，正在打开编辑界面…";
+            Finish();
         }
 
         private void AutoLoop()
@@ -325,11 +384,20 @@ namespace SnapPin
                     bool posted = NativeMethods.PostWheel(child, center.X, center.Y, delta);
                     if (!posted) NativeMethods.ScrollWheel(delta);
                     Thread.Sleep(420);
+                    if (!_running)
+                    {
+                        break;
+                    }
 
                     Bitmap frame = ScreenCapture.Capture(_rect);
                     StitchEngine.MatchResult match;
                     Bitmap current;
                     lock (_sync) current = _acc;
+                    if (current == null)
+                    {
+                        frame.Dispose();
+                        break;
+                    }
 
                     match = _scrollUp
                         ? StitchEngine.AnalyzeUp(current, frame)
@@ -341,10 +409,17 @@ namespace SnapPin
                         frame.Dispose();
                         NativeMethods.ScrollWheel(delta);
                         Thread.Sleep(420);
+                        if (!_running) break;
                         frame = ScreenCapture.Capture(_rect);
                         match = _scrollUp
                             ? StitchEngine.AnalyzeUp(current, frame)
                             : StitchEngine.Analyze(current, frame);
+                    }
+
+                    if (!_running)
+                    {
+                        frame.Dispose();
+                        break;
                     }
 
                     if (match.SameAsPrevious || !match.HasNewContent)
@@ -363,6 +438,11 @@ namespace SnapPin
 
                     lock (_sync)
                     {
+                        if (!_running)
+                        {
+                            merged.Dispose();
+                            break;
+                        }
                         if (_acc != null && !ReferenceEquals(_acc, current)) _acc.Dispose();
                         _acc = merged;
                     }
@@ -500,6 +580,16 @@ namespace SnapPin
             if (!_running && _acc == null) return;
             _running = false;
             _manualTimer.Stop();
+            UnregisterEnterHotkey();
+
+            // 自动循环可能正处在抓帧/拼接中，先等它退出，避免关闭时释放 _acc 产生竞态。
+            Task auto = _autoTask;
+            _autoTask = null;
+            if (auto != null && !auto.IsCompleted)
+            {
+                try { auto.Wait(3000); }
+                catch { }
+            }
 
             Bitmap result;
             lock (_sync)
@@ -524,10 +614,17 @@ namespace SnapPin
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Enter && _running)
+            {
+                e.SuppressKeyPress = true;
+                StopAutoAndFinish();
+                return;
+            }
             if (e.KeyCode == Keys.Escape)
             {
                 _running = false;
                 _manualTimer.Stop();
+                UnregisterEnterHotkey();
                 Close();
             }
         }
@@ -537,6 +634,8 @@ namespace SnapPin
             if (disposing)
             {
                 _closed = true;
+                _running = false;
+                UnregisterEnterHotkey();
                 _manualTimer.Stop();
                 _manualTimer.Dispose();
                 lock (_sync)

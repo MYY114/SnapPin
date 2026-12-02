@@ -59,6 +59,7 @@ namespace SnapPin
         public event Action<int> DeleteClicked;
         public event Action<int, int> MoveRequested;
         public event Action<int> RenameRequested;
+        public event Action<int> EditRequested;
         public event Action CloseClicked;
         public event Action<int, int, bool> RowMoveRequested;
 
@@ -539,9 +540,11 @@ namespace SnapPin
             int row = RowAt(e.Location);
             if (row >= 0 && !EyeRect(row).Contains(e.Location) &&
                 !LockRect(row).Contains(e.Location) &&
-                !( _rows[row].IsGroup && ChevronRect(row).Contains(e.Location)) &&
-                RenameRequested != null)
-                RenameRequested(row);
+                !( _rows[row].IsGroup && ChevronRect(row).Contains(e.Location)))
+            {
+                if (EditRequested != null) EditRequested(row);
+                else if (RenameRequested != null) RenameRequested(row);
+            }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)

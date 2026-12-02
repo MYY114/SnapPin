@@ -169,6 +169,17 @@ namespace SnapPin
             public EditorTool Tool;
             public Color InkColor = Color.Empty;
             public Color ForegroundColor = Color.Empty;
+
+            // 文字图层的可编辑源数据；其它工具图层这些字段为空。
+            public string TextContent;
+            public string TextFontFamily;
+            public float TextFontSize;
+            public bool TextBold;
+            public bool TextItalic;
+            public bool TextFill;
+            public bool TextOutline;
+            public int TextOffsetX;
+            public int TextOffsetY;
         }
 
         private sealed class LayerGroup
@@ -198,6 +209,15 @@ namespace SnapPin
             public EditorTool Tool;
             public Color InkColor;
             public Color ForegroundColor;
+            public string TextContent;
+            public string TextFontFamily;
+            public float TextFontSize;
+            public bool TextBold;
+            public bool TextItalic;
+            public bool TextFill;
+            public bool TextOutline;
+            public int TextOffsetX;
+            public int TextOffsetY;
         }
 
         private sealed class GroupSnapshot
@@ -990,6 +1010,7 @@ namespace SnapPin
                 _inkTool = _tool;
                 UpdateToolButtons();
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.WidthPicked += delegate(int width)
@@ -1015,36 +1036,42 @@ namespace SnapPin
             {
                 _textBold = bold;
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.ItalicToggled += delegate(bool italic)
             {
                 _textItalic = italic;
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.TextFillToggled += delegate(bool fill)
             {
                 _textFill = fill;
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.TextOutlineToggled += delegate(bool outline)
             {
                 _textOutline = outline;
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.FontFamilyPicked += delegate(string family)
             {
                 if (!string.IsNullOrEmpty(family)) _fontFamily = family;
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.FontSizePicked += delegate(float size)
             {
                 _fontSize = size;
                 UpdateOptionsBarState();
+                ApplyTextOptionsToSelected();
                 Invalidate();
             };
             options.MarkerBrushToggled += delegate(bool brush)
@@ -1929,16 +1956,21 @@ namespace SnapPin
 
         private Font CreateTextFont()
         {
+            return CreateFont(_fontFamily, _fontSize, _textBold, _textItalic);
+        }
+
+        private static Font CreateFont(string family, float size, bool bold, bool italic)
+        {
             FontStyle style = FontStyle.Regular;
-            if (_textBold) style |= FontStyle.Bold;
-            if (_textItalic) style |= FontStyle.Italic;
+            if (bold) style |= FontStyle.Bold;
+            if (italic) style |= FontStyle.Italic;
             try
             {
-                return new Font(_fontFamily, Math.Max(8f, _fontSize), style, GraphicsUnit.Point);
+                return new Font(family, Math.Max(8f, size), style, GraphicsUnit.Point);
             }
             catch
             {
-                return new Font("Microsoft YaHei", Math.Max(8f, _fontSize), style, GraphicsUnit.Point);
+                return new Font("Microsoft YaHei", Math.Max(8f, size), style, GraphicsUnit.Point);
             }
         }
 
@@ -1986,9 +2018,15 @@ namespace SnapPin
 
         private void DrawOutlinedText(Graphics g, string text, Font font, Brush fill, float x, float y)
         {
-            double lum = (_ink.R * 0.299 + _ink.G * 0.587 + _ink.B * 0.114) / 255.0;
+            DrawOutlinedText(g, text, font, fill, x, y, _ink, _fontSize);
+        }
+
+        private static void DrawOutlinedText(Graphics g, string text, Font font, Brush fill,
+            float x, float y, Color ink, float fontSize)
+        {
+            double lum = (ink.R * 0.299 + ink.G * 0.587 + ink.B * 0.114) / 255.0;
             Color outline = lum > 0.55 ? Color.Black : Color.White;
-            float o = Math.Min(2.2f, Math.Max(1.2f, _fontSize / 22f));
+            float o = Math.Min(2.2f, Math.Max(1.2f, fontSize / 22f));
             using (SolidBrush edge = new SolidBrush(outline))
             {
                 for (int dy = -1; dy <= 1; dy++)
@@ -3532,6 +3570,8 @@ namespace SnapPin
 
             if (string.IsNullOrEmpty(text) || _work == null) return;
 
+            Point textPos = _textPos;
+            AnnotLayer previousSelected = _selectedLayer;
             PushWorkUndo();
             using (Font font = CreateTextFont())
             using (Graphics g = Graphics.FromImage(_work))
@@ -3561,7 +3601,187 @@ namespace SnapPin
                 }
             }
             EndAnnotationAction();
+
+            // AddLayerFromDiff 只保留了像素差，文字要额外保存一份可编辑的源数据。
+            AnnotLayer layer = _selectedLayer;
+            if (layer != null && layer != previousSelected && layer.Tool == EditorTool.Text)
+            {
+                layer.TextContent = text;
+                layer.TextFontFamily = _fontFamily;
+                layer.TextFontSize = _fontSize;
+                layer.TextBold = _textBold;
+                layer.TextItalic = _textItalic;
+                layer.TextFill = _textFill;
+                layer.TextOutline = _textOutline;
+                layer.TextOffsetX = textPos.X - layer.Bounds.X;
+                layer.TextOffsetY = textPos.Y - layer.Bounds.Y;
+            }
             Invalidate();
+        }
+
+        private Bitmap RenderTextBitmap(string text, string family, float size,
+            bool bold, bool italic, bool fill, bool outline, Color ink,
+            out int offsetX, out int offsetY)
+        {
+            using (Font font = CreateFont(family, size, bold, italic))
+            {
+                SizeF measured;
+                using (Bitmap probe = new Bitmap(1, 1))
+                using (Graphics pg = Graphics.FromImage(probe))
+                {
+                    pg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    measured = pg.MeasureString(text ?? "", font);
+                }
+
+                offsetX = fill ? 4 : 2;
+                offsetY = fill ? 2 : 2;
+                int w = Math.Max(1, (int)Math.Ceiling(measured.Width) + offsetX * 2);
+                int h = Math.Max(1, (int)Math.Ceiling(measured.Height) + offsetY * 2);
+                Bitmap content = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(content))
+                {
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    if (fill)
+                    {
+                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, ink)))
+                            g.FillRectangle(bg, offsetX, offsetY, measured.Width, measured.Height);
+                        double lum = (ink.R * 0.299 + ink.G * 0.587 + ink.B * 0.114) / 255.0;
+                        using (SolidBrush fg = new SolidBrush(lum > 0.55 ? Color.Black : Color.White))
+                            g.DrawString(text ?? "", font, fg, offsetX, offsetY);
+                    }
+                    else
+                    {
+                        using (SolidBrush brush = new SolidBrush(ink))
+                        {
+                            if (outline)
+                                DrawOutlinedText(g, text ?? "", font, brush,
+                                    offsetX, offsetY, ink, size);
+                            else
+                                g.DrawString(text ?? "", font, brush, offsetX, offsetY);
+                        }
+                    }
+                }
+                return content;
+            }
+        }
+
+        private void RenderTextLayer(AnnotLayer layer, string text, string family, float size,
+            bool bold, bool italic, bool fill, bool outline, Color ink)
+        {
+            if (layer == null) return;
+
+            int oldW = layer.Content != null && layer.Content.Width > 0
+                ? layer.Content.Width : Math.Max(1, layer.Bounds.Width);
+            int oldH = layer.Content != null && layer.Content.Height > 0
+                ? layer.Content.Height : Math.Max(1, layer.Bounds.Height);
+            float scaleX = layer.Bounds.Width / (float)oldW;
+            float scaleY = layer.Bounds.Height / (float)oldH;
+            int anchorX = layer.Bounds.X + (int)Math.Round(layer.TextOffsetX * scaleX);
+            int anchorY = layer.Bounds.Y + (int)Math.Round(layer.TextOffsetY * scaleY);
+
+            int offsetX;
+            int offsetY;
+            Bitmap content = RenderTextBitmap(text, family, size, bold, italic, fill, outline,
+                ink, out offsetX, out offsetY);
+            Bitmap old = layer.Content;
+            layer.Content = content;
+            layer.Bounds = new Rectangle(anchorX - offsetX, anchorY - offsetY,
+                content.Width, content.Height);
+            layer.TextContent = text;
+            layer.TextFontFamily = family;
+            layer.TextFontSize = size;
+            layer.TextBold = bold;
+            layer.TextItalic = italic;
+            layer.TextFill = fill;
+            layer.TextOutline = outline;
+            layer.TextOffsetX = offsetX;
+            layer.TextOffsetY = offsetY;
+            layer.InkColor = ink;
+            if (fill)
+            {
+                double lum = (ink.R * 0.299 + ink.G * 0.587 + ink.B * 0.114) / 255.0;
+                layer.ForegroundColor = lum > 0.55 ? Color.Black : Color.White;
+            }
+            else
+            {
+                layer.ForegroundColor = Color.Empty;
+            }
+            if (old != null && !ReferenceEquals(old, content)) old.Dispose();
+
+            RebuildWorkFromLayers();
+            RefreshLayerPanel();
+            Invalidate();
+        }
+
+        private void LoadTextStyleFromLayer(AnnotLayer layer)
+        {
+            if (layer == null) return;
+            if (!string.IsNullOrEmpty(layer.TextFontFamily)) _fontFamily = layer.TextFontFamily;
+            if (layer.TextFontSize >= 8f) _fontSize = layer.TextFontSize;
+            _textBold = layer.TextBold;
+            _textItalic = layer.TextItalic;
+            _textFill = layer.TextFill;
+            _textOutline = layer.TextOutline;
+            if (!layer.InkColor.IsEmpty) _ink = layer.InkColor;
+        }
+
+        private void ApplyTextOptionsToSelected()
+        {
+            if (_tool != EditorTool.Mouse) return;
+            if (_selectedLayer == null || _selectedLayer.Tool != EditorTool.Text) return;
+            if (string.IsNullOrEmpty(_selectedLayer.TextContent)) return;
+            PushLayerUndo();
+            RenderTextLayer(_selectedLayer, _selectedLayer.TextContent, _fontFamily, _fontSize,
+                _textBold, _textItalic, _textFill, _textOutline, _ink);
+        }
+
+        private void ShowOptionsForSelectedLayer()
+        {
+            if (_optionsBar == null) return;
+            if (_selectedLayer != null && _selectedLayer.Tool == EditorTool.Text)
+            {
+                LoadTextStyleFromLayer(_selectedLayer);
+                _optionsBar.Kind = EditorOptionsKind.Text;
+                UpdateOptionsBarState();
+                _optionsBar.Visible = true;
+                _optionsBar.BringToFront();
+                PositionToolbar();
+                Invalidate();
+                return;
+            }
+            _optionsBar.Visible = false;
+            PositionToolbar();
+            Invalidate();
+        }
+
+        private void EditTextLayer(AnnotLayer layer)
+        {
+            if (layer == null || layer.Tool != EditorTool.Text) return;
+            string content = layer.TextContent ?? "";
+            string family = string.IsNullOrEmpty(layer.TextFontFamily)
+                ? _fontFamily : layer.TextFontFamily;
+            float size = layer.TextFontSize >= 8f ? layer.TextFontSize : _fontSize;
+            Color ink = layer.InkColor.IsEmpty ? _ink : layer.InkColor;
+            using (TextLayerDialog dialog = new TextLayerDialog(content, family, size,
+                layer.TextBold, layer.TextItalic, layer.TextFill, layer.TextOutline, ink))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                PushLayerUndo();
+                _ink = dialog.InkValue;
+                _fontFamily = dialog.FontFamilyName;
+                _fontSize = dialog.FontSizeValue;
+                _textBold = dialog.BoldValue;
+                _textItalic = dialog.ItalicValue;
+                _textFill = dialog.FillValue;
+                _textOutline = dialog.OutlineValue;
+                RenderTextLayer(layer, dialog.TextValue, _fontFamily, _fontSize,
+                    _textBold, _textItalic, _textFill, _textOutline, _ink);
+                _selectedGroup = null;
+                _selectedLayer = layer;
+                _activeGroup = layer.Group;
+                RefreshLayerPanel();
+                ShowOptionsForSelectedLayer();
+            }
         }
 
         private void RemoveTextInput(bool commit)
@@ -3634,6 +3854,15 @@ namespace SnapPin
                     s.Tool = layer.Tool;
                     s.InkColor = layer.InkColor;
                     s.ForegroundColor = layer.ForegroundColor;
+                    s.TextContent = layer.TextContent;
+                    s.TextFontFamily = layer.TextFontFamily;
+                    s.TextFontSize = layer.TextFontSize;
+                    s.TextBold = layer.TextBold;
+                    s.TextItalic = layer.TextItalic;
+                    s.TextFill = layer.TextFill;
+                    s.TextOutline = layer.TextOutline;
+                    s.TextOffsetX = layer.TextOffsetX;
+                    s.TextOffsetY = layer.TextOffsetY;
                     gs.Layers.Add(s);
                 }
                 list.Add(gs);
@@ -3674,6 +3903,15 @@ namespace SnapPin
                             layer.Tool = s.Tool;
                             layer.InkColor = s.InkColor;
                             layer.ForegroundColor = s.ForegroundColor;
+                            layer.TextContent = s.TextContent;
+                            layer.TextFontFamily = s.TextFontFamily;
+                            layer.TextFontSize = s.TextFontSize;
+                            layer.TextBold = s.TextBold;
+                            layer.TextItalic = s.TextItalic;
+                            layer.TextFill = s.TextFill;
+                            layer.TextOutline = s.TextOutline;
+                            layer.TextOffsetX = s.TextOffsetX;
+                            layer.TextOffsetY = s.TextOffsetY;
                             layer.Group = group;
                             group.Layers.Add(layer);
                         }
@@ -3803,7 +4041,7 @@ namespace SnapPin
             _actionTool = EditorTool.Mouse;
 
             if (_work != null && before.Width == _work.Width && before.Height == _work.Height &&
-                tool != EditorTool.Eraser && tool != EditorTool.Mosaic)
+                tool != EditorTool.Eraser)
             {
                 AddLayerFromDiff(before, tool);
             }
@@ -3923,6 +4161,7 @@ namespace SnapPin
                     byte[] contentBytes = new byte[stride * content.Height];
 
                     bool highlight = tool == EditorTool.Highlight;
+                    bool mosaic = tool == EditorTool.Mosaic;
                     byte inkB = (byte)_ink.B;
                     byte inkG = (byte)_ink.G;
                     byte inkR = (byte)_ink.R;
@@ -3936,7 +4175,8 @@ namespace SnapPin
                             int sx = x + bounds.X;
                             int si = srcRow + sx * 4;
                             int di = dstRow + x * 4;
-                            if (oldBytes[si] == newBytes[si] &&
+                            if (!mosaic &&
+                                oldBytes[si] == newBytes[si] &&
                                 oldBytes[si + 1] == newBytes[si + 1] &&
                                 oldBytes[si + 2] == newBytes[si + 2] &&
                                 oldBytes[si + 3] == newBytes[si + 3])
@@ -4055,7 +4295,6 @@ namespace SnapPin
                 LayerRowTarget target = RowTarget(row);
                 if (target == null) return;
                 _tool = EditorTool.Mouse;
-                if (_optionsBar != null) _optionsBar.Visible = false;
                 Cursor = Cursors.Default;
                 if (target.IsGroup)
                 {
@@ -4070,6 +4309,7 @@ namespace SnapPin
                     _activeGroup = target.Layer.Group;
                 }
                 UpdateToolButtons();
+                ShowOptionsForSelectedLayer();
                 RefreshLayerPanel();
                 Invalidate();
             };
@@ -4147,6 +4387,19 @@ namespace SnapPin
             {
                 LayerRowTarget target = RowTarget(row);
                 if (target == null) return;
+                if (target.IsGroup) RenameGroup(target.Group);
+                else if (target.Layer != null) RenameLayer(target.Layer);
+            };
+            panel.EditRequested += delegate(int row)
+            {
+                LayerRowTarget target = RowTarget(row);
+                if (target == null) return;
+                if (!target.IsGroup && target.Layer != null &&
+                    target.Layer.Tool == EditorTool.Text)
+                {
+                    EditTextLayer(target.Layer);
+                    return;
+                }
                 if (target.IsGroup) RenameGroup(target.Group);
                 else if (target.Layer != null) RenameLayer(target.Layer);
             };
@@ -4307,6 +4560,7 @@ namespace SnapPin
             copy.Tool = _selectedLayer.Tool;
             copy.InkColor = _selectedLayer.InkColor;
             copy.ForegroundColor = _selectedLayer.ForegroundColor;
+            CopyTextMetadata(_selectedLayer, copy);
             LayerGroup group = _selectedLayer.Group ?? EnsureActiveGroup();
             copy.Group = group;
             int index = group.Layers.IndexOf(_selectedLayer);
@@ -4344,6 +4598,7 @@ namespace SnapPin
                 child.Tool = layer.Tool;
                 child.InkColor = layer.InkColor;
                 child.ForegroundColor = layer.ForegroundColor;
+                CopyTextMetadata(layer, child);
                 child.Group = copy;
                 copy.Layers.Add(child);
             }
@@ -4558,6 +4813,20 @@ namespace SnapPin
             Invalidate();
         }
 
+        private static void CopyTextMetadata(AnnotLayer source, AnnotLayer target)
+        {
+            if (source == null || target == null) return;
+            target.TextContent = source.TextContent;
+            target.TextFontFamily = source.TextFontFamily;
+            target.TextFontSize = source.TextFontSize;
+            target.TextBold = source.TextBold;
+            target.TextItalic = source.TextItalic;
+            target.TextFill = source.TextFill;
+            target.TextOutline = source.TextOutline;
+            target.TextOffsetX = source.TextOffsetX;
+            target.TextOffsetY = source.TextOffsetY;
+        }
+
         private void MoveGroupOrder(LayerGroup group, int delta)
         {
             if (group == null || delta == 0 || group.Locked) return;
@@ -4580,21 +4849,31 @@ namespace SnapPin
         private void RenameLayer(AnnotLayer layer)
         {
             if (layer == null) return;
-            string value = Microsoft.VisualBasic.Interaction.InputBox(
-                "输入新的控件名称：", "重命名控件", layer.Name);
-            if (string.IsNullOrEmpty(value)) return;
-            layer.Name = value.Trim();
-            RefreshLayerPanel();
+            using (TextPromptDialog dialog = new TextPromptDialog(
+                "重命名控件", "输入新的控件名称：", layer.Name))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                string value = dialog.Value;
+                if (string.IsNullOrEmpty(value) || value == layer.Name) return;
+                PushLayerUndo();
+                layer.Name = value;
+                RefreshLayerPanel();
+            }
         }
 
         private void RenameGroup(LayerGroup group)
         {
             if (group == null) return;
-            string value = Microsoft.VisualBasic.Interaction.InputBox(
-                "输入新的图层组名称：", "重命名图层组", group.Name);
-            if (string.IsNullOrEmpty(value)) return;
-            group.Name = value.Trim();
-            RefreshLayerPanel();
+            using (TextPromptDialog dialog = new TextPromptDialog(
+                "重命名图层组", "输入新的图层组名称：", group.Name))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                string value = dialog.Value;
+                if (string.IsNullOrEmpty(value) || value == group.Name) return;
+                PushLayerUndo();
+                group.Name = value;
+                RefreshLayerPanel();
+            }
         }
 
         private static PointF LayerCenter(AnnotLayer layer)
@@ -4682,6 +4961,7 @@ namespace SnapPin
             {
                 Cursor = Cursors.Default;
             }
+            ShowOptionsForSelectedLayer();
             RefreshLayerPanel();
             Invalidate();
         }
