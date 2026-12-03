@@ -1850,6 +1850,19 @@ namespace SnapPin
                 g.DrawImageUnscaled(_work, _sel.X + offX, _sel.Y + offY);
                 g.Restore(state);
             }
+            else if (_selDragging)
+            {
+                // 移动选框：只移动选框本身。框内直接显示冻结屏幕在新位置的原画面，
+                // 图层标注钉在屏幕上原地不动（画面与内容都不跟随选框）。
+                Rectangle clip = _sel;
+                System.Drawing.Drawing2D.GraphicsState state = g.Save();
+                g.SetClip(clip, System.Drawing.Drawing2D.CombineMode.Replace);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(_screen, clip, clip.X, clip.Y, clip.Width, clip.Height,
+                    GraphicsUnit.Pixel);
+                g.Restore(state);
+                DrawLayersPinned(g);
+            }
             else
             {
                 g.DrawImageUnscaled(_work, _sel.Location);
@@ -1883,18 +1896,58 @@ namespace SnapPin
             if (_textInput != null)
                 DrawTextEditor(g);
 
-            if (!_editResizing)
+            if (!_editResizing && !_selDragging)
             {
-                // 拖动边界期间图层坐标尚未同步，跳过选中框/手柄绘制，避免错位视觉。
+                // 拖动边界 / 移动选框期间图层坐标尚未同步，跳过选中框/手柄绘制，避免错位视觉。
                 DrawSelectedGroup(g);
                 DrawSelectedLayer(g);
             }
             DrawHoverInfo(g);
         }
 
-        private Rectangle LoupeAvoidRect()
+        private void DrawLayersPinned(Graphics g)
         {
-            Rectangle r = Rectangle.Empty;
+            // 移动选框期间：所有图层按「拖动开始时」的屏幕位置绘制，钉在屏幕上不动。
+            if (_selDragStartRect.Width == 0) return;
+            Rectangle start = _selDragStartRect;
+            for (int i = 0; i < _layers.Count; i++)
+            {
+                AnnotLayer layer = _layers[i];
+                if (!IsLayerVisible(layer) || layer.Content == null) continue;
+                Rectangle bounds = layer.Bounds;
+                Rectangle screen = new Rectangle(
+                    start.X + bounds.X, start.Y + bounds.Y, bounds.Width, bounds.Height);
+                System.Drawing.Drawing2D.GraphicsState state = g.Save();
+                if (Math.Abs(layer.Angle) > 0.01f)
+                {
+                    PointF center = new PointF(screen.X + screen.Width / 2f,
+                        screen.Y + screen.Height / 2f);
+                    g.TranslateTransform(center.X, center.Y);
+                    g.RotateTransform(layer.Angle);
+                    g.TranslateTransform(-center.X, -center.Y);
+                }
+                if (layer.Tool == EditorTool.Eraser && _base != null)
+                {
+                    Rectangle src = Rectangle.Intersect(
+                        new Rectangle(0, 0, _base.Width, _base.Height), bounds);
+                    if (src.Width > 0 && src.Height > 0)
+                    {
+                        Rectangle dst = new Rectangle(
+                            screen.X + (src.X - bounds.X), screen.Y + (src.Y - bounds.Y),
+                            src.Width, src.Height);
+                        g.DrawImage(_base, dst, src, GraphicsUnit.Pixel);
+                    }
+                }
+                else
+                {
+                    g.DrawImage(layer.Content, screen);
+                }
+                g.Restore(state);
+            }
+        }
+
+        private Rectangle LoupeAvoidRect()
+        {            Rectangle r = Rectangle.Empty;
             if (_toolbar != null && _toolbar.Visible) r = _toolbar.Bounds;
             if (_optionsBar != null && _optionsBar.Visible)
                 r = r.Width > 0 ? Rectangle.Union(r, _optionsBar.Bounds) : _optionsBar.Bounds;
@@ -2657,11 +2710,29 @@ namespace SnapPin
                 int dy = _sel.Top - _selDragStartRect.Top;
                 if (dx != 0 || dy != 0)
                 {
+                    // 只移动选框：图层保持屏幕位置钉住不动，因此相对新选框反向平移；
+                    // 底图从冻结屏幕重新采样，画面内容原样留在屏幕上。
+                    foreach (AnnotLayer layer in _layers)
+                        layer.Bounds = new Rectangle(layer.Bounds.X - dx, layer.Bounds.Y - dy,
+                            layer.Bounds.Width, layer.Bounds.Height);
+                    ResampleWorkAndBase();
                     SelectedScreenRect = new Rectangle(
                         SelectedScreenRect.X + dx,
                         SelectedScreenRect.Y + dy,
                         SelectedScreenRect.Width,
                         SelectedScreenRect.Height);
+                    // 旧画面基线已作废：撤销栈里的快照与当前图层位置不再对应，清空。
+                    foreach (Bitmap b in _editUndo) b.Dispose();
+                    _editUndo.Clear();
+                    _editUndoLayers.Clear();
+                    foreach (Bitmap b in _editRedo) b.Dispose();
+                    _editRedo.Clear();
+                    _editRedoLayers.Clear();
+                    if (_actionBefore != null)
+                    {
+                        _actionBefore.Dispose();
+                        _actionBefore = null;
+                    }
                     PositionToolbar();
                 }
                 UpdateEditCursor(e.Location);
@@ -5115,6 +5186,24 @@ namespace SnapPin
                     local.Y >= b.Top && local.Y < b.Bottom) return layer;
             }
             return null;
+        }
+
+        private void ResampleWorkAndBase()
+        {
+            // 从冻结屏幕按当前选框重新采样底图，并把图层重新合成进工作位图。
+            if (_screen == null) return;
+            Rectangle r = _sel;
+            r.Intersect(new Rectangle(0, 0, _screen.Width, _screen.Height));
+            if (r.Width < 1 || r.Height < 1) return;
+            Bitmap newWork = _screen.Clone(r, PixelFormat.Format32bppArgb);
+            Bitmap newBase = _screen.Clone(r, PixelFormat.Format32bppArgb);
+            Bitmap oldWork = _work;
+            Bitmap oldBase = _base;
+            _work = newWork;
+            _base = newBase;
+            if (oldWork != null) oldWork.Dispose();
+            if (oldBase != null) oldBase.Dispose();
+            RebuildWorkFromLayers();
         }
 
         private void MouseModeDown(MouseEventArgs e)

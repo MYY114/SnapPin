@@ -2,19 +2,19 @@
 
 轻量截图 + 贴图工具：`F1` 截图、`Ctrl+T` 贴图、`Ctrl+Alt+S` 滚动长截图，全部热键可自定义。
 
-当前版本 **2.4.3**：框选松手后默认什么都不选——无工具高亮，拖动选区内部只整体平移选框位置（画面与标注保持 1:1 不重采样，工具条和图层面板跟随，贴边自动夹紧）；工具条最左侧新增光标工具按钮（四向移动光标图标），点击后才进入图层编辑：点选 / 拖动 / 缩放 / 旋转图层内容，再次点击关闭。
+当前版本 **2.4.4**：框选松手后默认什么都不选——无工具高亮，拖动选框内部**只移动选框本身**：框内实时显示冻结屏幕在新位置的原画面，画面内容与图层标注都钉在屏幕上原地不动（不截取、不重采样、不跟着框走）；工具条与图层面板跟随选框，贴边自动夹紧。工具条最左侧的光标工具按钮（四向移动光标图标）点击后才进入图层编辑：点选 / 拖动 / 缩放 / 旋转图层内容，再次点击关闭。
 
-2.4.2：新增选区整体移动与光标工具按钮。2.4.1：修复三个编辑体验问题——拖动选区边界时图层面板临时隐藏，不再与选区四角冲突、不再出现拖影；面板定位增加「选区右侧 → 左侧 → 下方 → 上方」避让，选区贴屏幕左缘时不再盖住左下角；拖动边界改为拉伸预览，松手才重采样位图，大幅提升流畅度。
+2.4.3：默认无工具态、光标工具按钮。2.4.2：选区整体移动。2.4.1：修复三个编辑体验问题——拖动选区边界时图层面板临时隐藏，不再与选区四角冲突、不再出现拖影；面板定位增加「选区右侧 → 左侧 → 下方 → 上方」避让，选区贴屏幕左缘时不再盖住左下角；拖动边界改为拉伸预览，松手才重采样位图，大幅提升流畅度。
 
 2.4.0 及更早：修复图层重命名卡死（替换为带 owner 的自绘输入框，不再用 Interaction.InputBox）；马赛克涂抹完成后会像其他标注一样进入图层列表，可以选中、拖动、缩放、隐藏、锁定；文字图层可编辑——选中已完成的文字图层，二级选项条可直接改字体、字号、加粗/斜体、颜色、文字底色与描边，双击图层行（或底部按钮）打开编辑对话框改文字内容，改完原位更新并保持位置；托盘图标左键单击直接进入区域截图（右键仍弹菜单）；滚动长截图自动滚动期间按 `Enter` 立即停止滚动并打开编辑器。2.3.0 的长截图流程同样保留：新图标工具条 + 二级选项条、向上 / 向下滚动拼接、按宽度适应、框选区域放大、`Ctrl+滚轮` 缩放、空格拖动画面。
 
 ## 下载
 
-GitHub 最新公开版为 **2.4.3**：
+GitHub 最新公开版为 **2.4.4**：
 
-- 兼容安装版（内置 .NET 4.8 离线运行时）：[SnapPin-Setup-2.4.3-Compatible.exe](https://github.com/MYY114/SnapPin/releases/download/v2.4.3/SnapPin-Setup-2.4.3-Compatible.exe)
-- 绿色版：[SnapPin-2.4.3-portable.zip](https://github.com/MYY114/SnapPin/releases/download/v2.4.3/SnapPin-2.4.3-portable.zip)
-- 单文件版：[SnapPin-2.4.3.exe](https://github.com/MYY114/SnapPin/releases/download/v2.4.3/SnapPin-2.4.3.exe)
+- 兼容安装版（内置 .NET 4.8 离线运行时）：[SnapPin-Setup-2.4.4-Compatible.exe](https://github.com/MYY114/SnapPin/releases/download/v2.4.4/SnapPin-Setup-2.4.4-Compatible.exe)
+- 绿色版：[SnapPin-2.4.4-portable.zip](https://github.com/MYY114/SnapPin/releases/download/v2.4.4/SnapPin-2.4.4-portable.zip)
+- 单文件版：[SnapPin-2.4.4.exe](https://github.com/MYY114/SnapPin/releases/download/v2.4.4/SnapPin-2.4.4.exe)
 
 兼容安装包会把 .NET Framework 4.8 离线安装程序一起打包：电脑已有 4.8 就直接安装 SnapPin，没有则自动静默安装，不需要先单独准备运行环境。
 
@@ -97,7 +97,7 @@ dotnet build SnapPin.csproj -c Release
 ISCC.exe installer\SnapPin.iss
 ```
 
-安装包输出到 `dist\SnapPin-Setup-2.4.3-Compatible.exe`。安装脚本内置 .NET Framework 4.8 离线运行时，缺少环境时会自动静默安装；已有 4.8 的电脑会直接跳过。
+安装包输出到 `dist\SnapPin-Setup-2.4.4-Compatible.exe`。安装脚本内置 .NET Framework 4.8 离线运行时，缺少环境时会自动静默安装；已有 4.8 的电脑会直接跳过。
 
 ## 说明
 
