@@ -80,6 +80,10 @@ namespace SnapPin
         private Point _editResizePoint;
         private bool _chromePanelWasVisible;
         private bool _chromePanelButtonWasVisible;
+        private bool _selDragging;
+        private Point _selDragPoint;
+        private Rectangle _selDragStartRect;
+        private Rectangle _selDragStartScreenRect;
         private Point _p1;
         private Point _p2;
         private Point _last;
@@ -897,6 +901,8 @@ namespace SnapPin
             _editing = true;
             _drawingEdit = false;
             _numberNext = 1;
+            _tool = EditorTool.Mouse;
+            _cursor = new Point(-1, -1);
             ClearLayers();
             LayerGroup initialGroup = EnsureActiveGroup();
             _selectedGroup = initialGroup;
@@ -926,7 +932,7 @@ namespace SnapPin
                 RefreshLayerPanel();
                 _layerPanel.BringToFront();
             }
-            Cursor = Cursors.Cross;
+            Cursor = Cursors.Default;
             InstallEditorHotkeyHook();
             Invalidate();
         }
@@ -1295,6 +1301,9 @@ namespace SnapPin
 
             switch (index)
             {
+                case EditorToolbar.IconCursor:
+                    EnterMouseMode();
+                    return;
                 case EditorToolbar.IconShape:
                     if (IsShapeTool(_tool)) { EnterMouseMode(); return; }
                     _tool = _shapeTool;
@@ -2450,6 +2459,23 @@ namespace SnapPin
                 return;
             }
 
+            if (_selDragging)
+            {
+                int dx = e.X - _selDragPoint.X;
+                int dy = e.Y - _selDragPoint.Y;
+                Rectangle r = new Rectangle(
+                    _selDragStartRect.X + dx,
+                    _selDragStartRect.Y + dy,
+                    _selDragStartRect.Width,
+                    _selDragStartRect.Height);
+                r = ClampSelection(r);
+                _sel = r;
+                PositionToolbar();
+                UpdateEditCursor(e.Location);
+                Invalidate();
+                return;
+            }
+
             Point rel = ClampWork(new Point(e.Location.X - _sel.Left, e.Location.Y - _sel.Top));
 
             if (_shiftLineActive)
@@ -2602,6 +2628,26 @@ namespace SnapPin
                 _layerDragging = false;
                 Cursor = Cursors.Default;
                 RefreshLayerPanel();
+                Invalidate();
+                return;
+            }
+
+            if (_selDragging)
+            {
+                _selDragging = false;
+                Capture = false;
+                int dx = _sel.Left - _selDragStartRect.Left;
+                int dy = _sel.Top - _selDragStartRect.Top;
+                if (dx != 0 || dy != 0)
+                {
+                    SelectedScreenRect = new Rectangle(
+                        SelectedScreenRect.X + dx,
+                        SelectedScreenRect.Y + dy,
+                        SelectedScreenRect.Width,
+                        SelectedScreenRect.Height);
+                    PositionToolbar();
+                }
+                UpdateEditCursor(e.Location);
                 Invalidate();
                 return;
             }
@@ -2809,9 +2855,12 @@ namespace SnapPin
             if (_tool == EditorTool.Mouse)
             {
                 if (_layerDragging) Cursor = Cursors.SizeAll;
+                else if (_selDragging) Cursor = Cursors.SizeAll;
                 else if (_layerRotating) Cursor = Cursors.Hand;
                 else if (_layerResizing) Cursor = CursorForHandle(_layerResizeHandle);
-                else Cursor = HitLayer(p) != null ? Cursors.Hand : Cursors.Default;
+                else if (HitLayer(p) != null || HitLayerBounds(p) != null) Cursor = Cursors.Hand;
+                else if (_sel.Contains(p)) Cursor = Cursors.SizeAll;
+                else Cursor = Cursors.Default;
                 return;
             }
 
@@ -5066,7 +5115,13 @@ namespace SnapPin
             }
             else
             {
-                Cursor = Cursors.Default;
+                // 未命中图层：拖动选框内部，整体移动选区。
+                _selDragging = true;
+                _selDragPoint = e.Location;
+                _selDragStartRect = _sel;
+                _selDragStartScreenRect = SelectedScreenRect;
+                Capture = true;
+                Cursor = Cursors.SizeAll;
             }
             ShowOptionsForSelectedLayer();
             RefreshLayerPanel();

@@ -8,25 +8,26 @@ namespace SnapPin
     /// <summary>截图标注图标工具条：浅灰底、蓝色细边、单排图标、无文字。</summary>
     internal sealed class EditorToolbar : Control
     {
-        public const int IconShape = 0;
-        public const int IconArrow = 1;
-        public const int IconPen = 2;
-        public const int IconMarker = 3;
-        public const int IconMosaic = 4;
-        public const int IconText = 5;
-        public const int IconEraser = 6;
-        public const int IconMount = 7; // 顶部挂载：替代原吸管预留空槽
-        public const int IconUndo = 8;
-        public const int IconRedo = 9;
-        public const int IconClose = 10;
-        public const int IconPin = 11;
-        public const int IconSave = 12;
-        public const int IconCopy = 13;
+        public const int IconCursor = 0; // 光标工具：选择/移动图层，拖动选区内部可整体移动选区
+        public const int IconShape = 1;
+        public const int IconArrow = 2;
+        public const int IconPen = 3;
+        public const int IconMarker = 4;
+        public const int IconMosaic = 5;
+        public const int IconText = 6;
+        public const int IconEraser = 7;
+        public const int IconMount = 8; // 顶部挂载：替代原吸管预留空槽
+        public const int IconUndo = 9;
+        public const int IconRedo = 10;
+        public const int IconClose = 11;
+        public const int IconPin = 12;
+        public const int IconSave = 13;
+        public const int IconCopy = 14;
 
-        // 14 个 33px 槽位、总高 34、无左右留白。
+        // 15 个 33px 槽位、总高 34、无左右留白。
         private const int Slot = 33;
         private const int Pad = 0;
-        private const int Count = 14;
+        private const int Count = 15;
         private const int ButtonHeight = 32;
         private const int IconSize = 18;
 
@@ -120,6 +121,8 @@ namespace SnapPin
         {
             switch (_activeTool)
             {
+                case EditorTool.Mouse:
+                    return IconCursor;
                 case EditorTool.Rect:
                 case EditorTool.Ellipse:
                 case EditorTool.RoundRect:
@@ -213,6 +216,7 @@ namespace SnapPin
         {
             switch (index)
             {
+                case IconCursor: return "光标：点击选择 / 拖动图层；拖动选区内部可整体移动选区";
                 case IconShape: return "形状：矩形 / 椭圆 / 圆角矩形 / 直线 / 序号（点击展开菜单）";
                 case IconArrow: return "箭头：单向 / 双向 / 反向 / 曲线（单击两次或按住拖动生成）";
                 case IconPen: return "画笔";
@@ -288,8 +292,8 @@ namespace SnapPin
             // 两个分组竖线：绘图工具与历史/窗口操作之间
             using (Pen sep = new Pen(SeparatorColor, 1f))
             {
-                int x1 = Pad + 8 * Slot;
-                int x2 = Pad + 10 * Slot;
+                int x1 = Pad + 9 * Slot;
+                int x2 = Pad + 12 * Slot;
                 g.DrawLine(sep, x1, 8, x1, Height - 9);
                 g.DrawLine(sep, x2, 8, x2, Height - 9);
             }
@@ -419,6 +423,7 @@ namespace SnapPin
                 pen.LineJoin = LineJoin.Round;
                 switch (index)
                 {
+                    case IconCursor: DrawCursorIcon(g, pen, l, t, c); break;
                     case IconShape: DrawShapeIcon(g, pen, l, t); break;
                     case IconArrow: DrawArrowIcon(g, pen, l, t, c); break;
                     case IconPen: DrawPenIcon(g, pen, l, t, c); break;
@@ -448,6 +453,24 @@ namespace SnapPin
             };
             using (SolidBrush br = new SolidBrush(Color.FromArgb(170, iconColor)))
                 g.FillPolygon(br, tri);
+        }
+
+        private static void DrawCursorIcon(Graphics g, Pen p, float x, float y, Color c)
+        {
+            // 经典鼠标箭头光标：左斜轮廓 + 右竖尾。
+            using (SolidBrush br = new SolidBrush(Color.FromArgb(245, 246, 248)))
+            {
+                g.FillPolygon(br, new PointF[]
+                {
+                    new PointF(x + 1.5f, y + 1.5f),
+                    new PointF(x + 8.2f, y + 14.5f),
+                    new PointF(x + 11.2f, y + 12.2f),
+                    new PointF(x + 16.5f, y + 16.5f)
+                });
+            }
+            g.DrawLine(p, x + 1.5f, y + 1.5f, x + 16.5f, y + 16.5f);
+            g.DrawLine(p, x + 8.2f, y + 14.5f, x + 16.5f, y + 16.5f);
+            g.DrawLine(p, x + 8.2f, y + 14.5f, x + 11.2f, y + 12.2f);
         }
 
         private static void DrawShapeIcon(Graphics g, Pen p, float x, float y)
