@@ -464,25 +464,16 @@ namespace SnapPin
 
         private static void DrawCursorIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // 四向移动光标：实心十字箭头，上下左右各一个箭头尖。
+            // 经典斜向鼠标指针箭头：实心三角头 + 右下短尾。
             using (SolidBrush br = new SolidBrush(c))
             {
                 g.FillPolygon(br, new PointF[]
                 {
-                    new PointF(x + 9, y + 2),      // 上尖
-                    new PointF(x + 11.4f, y + 4.6f),
-                    new PointF(x + 11.4f, y + 6.8f),
-                    new PointF(x + 16, y + 6.8f),  // 右臂上缘
-                    new PointF(x + 16, y + 11.2f), // 右臂下缘
-                    new PointF(x + 11.4f, y + 11.2f),
-                    new PointF(x + 11.4f, y + 13.4f),
-                    new PointF(x + 9, y + 16),     // 下尖
-                    new PointF(x + 6.6f, y + 13.4f),
-                    new PointF(x + 6.6f, y + 11.2f),
-                    new PointF(x + 2, y + 11.2f),  // 左臂下缘
-                    new PointF(x + 2, y + 6.8f),   // 左臂上缘
-                    new PointF(x + 6.6f, y + 6.8f),
-                    new PointF(x + 6.6f, y + 4.6f)
+                    new PointF(x + 2, y + 2),        // 顶点
+                    new PointF(x + 13.5f, y + 4.5f),  // 右肩（上边终点）
+                    new PointF(x + 16, y + 13.5f),    // 底边右折点
+                    new PointF(x + 14.2f, y + 15.2f), // 尾巴尖
+                    new PointF(x + 6.5f, y + 16)      // 左底角
                 });
             }
         }

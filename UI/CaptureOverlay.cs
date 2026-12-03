@@ -1852,8 +1852,8 @@ namespace SnapPin
             }
             else if (_selDragging)
             {
-                // 移动选框：只移动选框本身。框内直接显示冻结屏幕在新位置的原画面，
-                // 图层标注钉在屏幕上原地不动（画面与内容都不跟随选框）。
+                // 移动选框：只移动选框本身。框内直接显示冻结屏幕在新位置的原画面；
+                // 拖动期间工具条/面板/图层内容全部隐藏，只保留选框与屏幕画面。
                 Rectangle clip = _sel;
                 System.Drawing.Drawing2D.GraphicsState state = g.Save();
                 g.SetClip(clip, System.Drawing.Drawing2D.CombineMode.Replace);
@@ -1861,7 +1861,6 @@ namespace SnapPin
                 g.DrawImage(_screen, clip, clip.X, clip.Y, clip.Width, clip.Height,
                     GraphicsUnit.Pixel);
                 g.Restore(state);
-                DrawLayersPinned(g);
             }
             else
             {
@@ -1903,47 +1902,6 @@ namespace SnapPin
                 DrawSelectedLayer(g);
             }
             DrawHoverInfo(g);
-        }
-
-        private void DrawLayersPinned(Graphics g)
-        {
-            // 移动选框期间：所有图层按「拖动开始时」的屏幕位置绘制，钉在屏幕上不动。
-            if (_selDragStartRect.Width == 0) return;
-            Rectangle start = _selDragStartRect;
-            for (int i = 0; i < _layers.Count; i++)
-            {
-                AnnotLayer layer = _layers[i];
-                if (!IsLayerVisible(layer) || layer.Content == null) continue;
-                Rectangle bounds = layer.Bounds;
-                Rectangle screen = new Rectangle(
-                    start.X + bounds.X, start.Y + bounds.Y, bounds.Width, bounds.Height);
-                System.Drawing.Drawing2D.GraphicsState state = g.Save();
-                if (Math.Abs(layer.Angle) > 0.01f)
-                {
-                    PointF center = new PointF(screen.X + screen.Width / 2f,
-                        screen.Y + screen.Height / 2f);
-                    g.TranslateTransform(center.X, center.Y);
-                    g.RotateTransform(layer.Angle);
-                    g.TranslateTransform(-center.X, -center.Y);
-                }
-                if (layer.Tool == EditorTool.Eraser && _base != null)
-                {
-                    Rectangle src = Rectangle.Intersect(
-                        new Rectangle(0, 0, _base.Width, _base.Height), bounds);
-                    if (src.Width > 0 && src.Height > 0)
-                    {
-                        Rectangle dst = new Rectangle(
-                            screen.X + (src.X - bounds.X), screen.Y + (src.Y - bounds.Y),
-                            src.Width, src.Height);
-                        g.DrawImage(_base, dst, src, GraphicsUnit.Pixel);
-                    }
-                }
-                else
-                {
-                    g.DrawImage(layer.Content, screen);
-                }
-                g.Restore(state);
-            }
         }
 
         private Rectangle LoupeAvoidRect()
@@ -2103,7 +2061,7 @@ namespace SnapPin
             }
 
             if (!_editing || _work == null || _textInput != null) return;
-            if (_editResizing) return;
+            if (_editResizing || _selDragging) return;
             if (_cursor.X < _sel.Left || _cursor.Y < _sel.Top ||
                 _cursor.X >= _sel.Right || _cursor.Y >= _sel.Bottom) return;
             if (_drawingEdit || _arrowGesture || _markerLineActive || _penLineActive ||
@@ -2539,10 +2497,11 @@ namespace SnapPin
                     _selDragStartRect.Width,
                     _selDragStartRect.Height);
                 r = ClampSelection(r);
-                _sel = r;
-                PositionToolbar();
-                UpdateEditCursor(e.Location);
-                Invalidate();
+                if (r != _sel)
+                {
+                    _sel = r;
+                    Invalidate();
+                }
                 return;
             }
 
@@ -2733,8 +2692,8 @@ namespace SnapPin
                         _actionBefore.Dispose();
                         _actionBefore = null;
                     }
-                    PositionToolbar();
                 }
+                ShowEditChrome();
                 UpdateEditCursor(e.Location);
                 Invalidate();
                 return;
@@ -5223,13 +5182,15 @@ namespace SnapPin
             }
             else
             {
-                // 未命中图层：拖动选框内部，整体移动选区。
+                // 未命中图层：拖动选框内部，只移动选框本身。
+                // 拖动期间隐藏工具条/图层面板与图层内容，松手再恢复，保证流畅。
                 _selDragging = true;
                 _selDragPoint = e.Location;
                 _selDragStartRect = _sel;
                 _selDragStartScreenRect = SelectedScreenRect;
                 Capture = true;
                 Cursor = Cursors.SizeAll;
+                HideEditChrome();
             }
             ShowOptionsForSelectedLayer();
             RefreshLayerPanel();
