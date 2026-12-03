@@ -55,6 +55,7 @@ namespace SnapPin
         private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
         private bool _canUndo;
         private bool _canRedo;
+        private bool _cursorActive;
 
         public EditorToolbar()
         {
@@ -84,6 +85,12 @@ namespace SnapPin
         {
             get { return _activeTool; }
             set { _activeTool = value; Invalidate(); }
+        }
+
+        public bool CursorActive
+        {
+            get { return _cursorActive; }
+            set { _cursorActive = value; Invalidate(); }
         }
 
         public Color Ink
@@ -122,7 +129,7 @@ namespace SnapPin
             switch (_activeTool)
             {
                 case EditorTool.Mouse:
-                    return IconCursor;
+                    return CursorActive ? IconCursor : -1;
                 case EditorTool.Rect:
                 case EditorTool.Ellipse:
                 case EditorTool.RoundRect:
@@ -216,7 +223,7 @@ namespace SnapPin
         {
             switch (index)
             {
-                case IconCursor: return "光标：点击选择 / 拖动图层；拖动选区内部可整体移动选区";
+                case IconCursor: return "光标：点选 / 拖动图层内容（再次点击关闭）";
                 case IconShape: return "形状：矩形 / 椭圆 / 圆角矩形 / 直线 / 序号（点击展开菜单）";
                 case IconArrow: return "箭头：单向 / 双向 / 反向 / 曲线（单击两次或按住拖动生成）";
                 case IconPen: return "画笔";
@@ -457,20 +464,27 @@ namespace SnapPin
 
         private static void DrawCursorIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // 经典鼠标箭头光标：左斜轮廓 + 右竖尾。
-            using (SolidBrush br = new SolidBrush(Color.FromArgb(245, 246, 248)))
+            // 四向移动光标：实心十字箭头，上下左右各一个箭头尖。
+            using (SolidBrush br = new SolidBrush(c))
             {
                 g.FillPolygon(br, new PointF[]
                 {
-                    new PointF(x + 1.5f, y + 1.5f),
-                    new PointF(x + 8.2f, y + 14.5f),
-                    new PointF(x + 11.2f, y + 12.2f),
-                    new PointF(x + 16.5f, y + 16.5f)
+                    new PointF(x + 9, y + 2),      // 上尖
+                    new PointF(x + 11.4f, y + 4.6f),
+                    new PointF(x + 11.4f, y + 6.8f),
+                    new PointF(x + 16, y + 6.8f),  // 右臂上缘
+                    new PointF(x + 16, y + 11.2f), // 右臂下缘
+                    new PointF(x + 11.4f, y + 11.2f),
+                    new PointF(x + 11.4f, y + 13.4f),
+                    new PointF(x + 9, y + 16),     // 下尖
+                    new PointF(x + 6.6f, y + 13.4f),
+                    new PointF(x + 6.6f, y + 11.2f),
+                    new PointF(x + 2, y + 11.2f),  // 左臂下缘
+                    new PointF(x + 2, y + 6.8f),   // 左臂上缘
+                    new PointF(x + 6.6f, y + 6.8f),
+                    new PointF(x + 6.6f, y + 4.6f)
                 });
             }
-            g.DrawLine(p, x + 1.5f, y + 1.5f, x + 16.5f, y + 16.5f);
-            g.DrawLine(p, x + 8.2f, y + 14.5f, x + 16.5f, y + 16.5f);
-            g.DrawLine(p, x + 8.2f, y + 14.5f, x + 11.2f, y + 12.2f);
         }
 
         private static void DrawShapeIcon(Graphics g, Pen p, float x, float y)

@@ -84,6 +84,7 @@ namespace SnapPin
         private Point _selDragPoint;
         private Rectangle _selDragStartRect;
         private Rectangle _selDragStartScreenRect;
+        private bool _cursorActive;
         private Point _p1;
         private Point _p2;
         private Point _last;
@@ -902,6 +903,7 @@ namespace SnapPin
             _drawingEdit = false;
             _numberNext = 1;
             _tool = EditorTool.Mouse;
+            _cursorActive = false;
             _cursor = new Point(-1, -1);
             ClearLayers();
             LayerGroup initialGroup = EnsureActiveGroup();
@@ -1123,6 +1125,19 @@ namespace SnapPin
         private void EnterMouseMode()
         {
             _tool = EditorTool.Mouse;
+            _cursorActive = false;
+            _cursor = new Point(-1, -1);
+            if (_optionsBar != null) _optionsBar.Visible = false;
+            Cursor = Cursors.Default;
+            UpdateToolButtons();
+            PositionToolbar();
+            Invalidate();
+        }
+
+        private void EnterCursorMode()
+        {
+            _tool = EditorTool.Mouse;
+            _cursorActive = true;
             _cursor = new Point(-1, -1);
             if (_optionsBar != null) _optionsBar.Visible = false;
             Cursor = Cursors.Default;
@@ -1302,7 +1317,8 @@ namespace SnapPin
             switch (index)
             {
                 case EditorToolbar.IconCursor:
-                    EnterMouseMode();
+                    if (_cursorActive) { EnterMouseMode(); return; }
+                    EnterCursorMode();
                     return;
                 case EditorToolbar.IconShape:
                     if (IsShapeTool(_tool)) { EnterMouseMode(); return; }
@@ -1398,6 +1414,7 @@ namespace SnapPin
             if (_toolbar == null) return;
             SyncInkForTool();
             _toolbar.ActiveTool = _tool;
+            _toolbar.CursorActive = _cursorActive;
             _toolbar.Ink = _ink;
             _toolbar.CanUndo = _editUndo.Count > 0;
             _toolbar.CanRedo = _editRedo.Count > 0;
@@ -2278,7 +2295,7 @@ namespace SnapPin
                 return;
             }
 
-            if (_tool == EditorTool.Mouse && _selectedLayer != null)
+            if (_tool == EditorTool.Mouse && _cursorActive && _selectedLayer != null)
             {
                 int layerHandle = HitLayerHandle(e.Location);
                 if (layerHandle == 8)
@@ -2834,7 +2851,7 @@ namespace SnapPin
                 return;
             }
 
-            if (_tool == EditorTool.Mouse)
+            if (_tool == EditorTool.Mouse && _cursorActive)
             {
                 int layerHandle = HitLayerHandle(p);
                 if (layerHandle >= 0)
@@ -2858,7 +2875,8 @@ namespace SnapPin
                 else if (_selDragging) Cursor = Cursors.SizeAll;
                 else if (_layerRotating) Cursor = Cursors.Hand;
                 else if (_layerResizing) Cursor = CursorForHandle(_layerResizeHandle);
-                else if (HitLayer(p) != null || HitLayerBounds(p) != null) Cursor = Cursors.Hand;
+                else if (_cursorActive && HitLayer(p) != null) Cursor = Cursors.Hand;
+                else if (_cursorActive && HitLayerBounds(p) != null) Cursor = Cursors.Hand;
                 else if (_sel.Contains(p)) Cursor = Cursors.SizeAll;
                 else Cursor = Cursors.Default;
                 return;
@@ -4243,8 +4261,8 @@ namespace SnapPin
             RefreshLayerPanel();
             EndAnnotationAction();
 
-            // 擦完立即回到鼠标模式，方便直接拖动/缩放刚生成的橡皮图层。
-            EnterMouseMode();
+            // 擦完立即回到光标模式，方便直接拖动/缩放刚生成的橡皮图层。
+            EnterCursorMode();
         }
 
         private void AddLayerFromDiff(Bitmap before, EditorTool tool)
@@ -4435,6 +4453,7 @@ namespace SnapPin
                 LayerRowTarget target = RowTarget(row);
                 if (target == null) return;
                 _tool = EditorTool.Mouse;
+                _cursorActive = true;
                 Cursor = Cursors.Default;
                 if (target.IsGroup)
                 {
@@ -5100,8 +5119,8 @@ namespace SnapPin
 
         private void MouseModeDown(MouseEventArgs e)
         {
-            AnnotLayer hit = HitLayer(e.Location);
-            if (hit == null) hit = HitLayerBounds(e.Location);
+            AnnotLayer hit = _cursorActive ? HitLayer(e.Location) : null;
+            if (hit == null && _cursorActive) hit = HitLayerBounds(e.Location);
             _selectedLayer = hit;
             if (hit != null)
             {
@@ -5227,7 +5246,7 @@ namespace SnapPin
                 return;
             }
 
-            if (_tool == EditorTool.Mouse && !_layerResizing && !_layerRotating)
+            if (_tool == EditorTool.Mouse && _cursorActive && !_layerResizing && !_layerRotating)
             {
                 Rectangle rotate = LayerRotateHandleRect(_selectedLayer);
                 using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.2f))
