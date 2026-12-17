@@ -9,8 +9,17 @@ namespace SnapPin
         private static Mutex _mutex;
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--ocr-worker")
+            {
+                var worker = new Thread(LocalOcr.RunWorker);
+                worker.SetApartmentState(ApartmentState.MTA);
+                worker.Start();
+                worker.Join();
+                return;
+            }
+
             bool created;
             _mutex = new Mutex(true, "SnapPin.SingleInstance.v1", out created);
             if (!created)

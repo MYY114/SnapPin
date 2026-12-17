@@ -4,15 +4,17 @@
 ; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "2.5.1"
+#define AppVersion "2.6.0"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 
 [Setup]
 AppId={{47A7993B-6C11-4F7D-A707-B7B774ADA4FF}
 AppName={#AppName}
-AppVersion={#AppVersion}
-AppVerName={#AppName} {#AppVersion}
+AppVersion={#AppVersion}-preview
+AppVerName={#AppName} {#AppVersion}-preview
+ArchitecturesAllowed=x64compatible
+MinVersion=10.0
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
@@ -23,7 +25,7 @@ DisableProgramGroupPage=yes
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
-OutputBaseFilename=SnapPin-Setup-{#AppVersion}-Compatible
+OutputBaseFilename=SnapPin-Setup-{#AppVersion}-preview-Compatible
 SetupIconFile=..\Assets\app.ico
 UninstallDisplayIcon={app}\SnapPin.exe
 Compression=lzma2/max
@@ -49,6 +51,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "..\bin\Release\net48\SnapPin.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\bin\Release\net48\SnapPin.exe.config"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\tools\ffmpeg.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\FFmpeg.md"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\COPYING.GPLv3"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Assets\app.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion

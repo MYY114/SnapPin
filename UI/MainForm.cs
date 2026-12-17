@@ -52,6 +52,7 @@ namespace SnapPin
             ToolStripMenuItem cap = new ToolStripMenuItem("区域截图");
             cap.Click += delegate { DoCapture(CaptureMode.Rect); };
             menu.Items.Add(cap);
+            menu.Items.Add("录制屏幕…    MP4 / GIF", null, delegate { DoCapture(CaptureMode.Record); });
             _hotkeyItems.Add(cap);
 
             ToolStripMenuItem delay = new ToolStripMenuItem("延时截图");
@@ -174,6 +175,11 @@ namespace SnapPin
 
                     if (!overlay.Confirmed) return;
 
+                    if (mode == CaptureMode.Record)
+                    {
+                        RecordForm.Open(overlay.SelectedScreenRect);
+                        return;
+                    }
                     if (mode == CaptureMode.Rect)
                     {
                         string message = overlay.ResultMessage;

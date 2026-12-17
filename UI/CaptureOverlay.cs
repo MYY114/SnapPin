@@ -12,7 +12,8 @@ namespace SnapPin
     internal enum CaptureMode
     {
         Rect,
-        Scroll
+        Scroll,
+        Record
     }
 
     /// <summary>全屏冻结画面上的选区遮罩，带放大镜、尺寸提示和八向手柄。</summary>
@@ -512,7 +513,8 @@ namespace SnapPin
 
         private void DrawTip(Graphics g)
         {
-            string tip = _mode == CaptureMode.Scroll
+            string tip = _mode == CaptureMode.Record ? "框选录制范围 · Enter 设置录屏 · Esc 取消" :
+                _mode == CaptureMode.Scroll
                 ? "拖动选择要滚动截取的区域 · Enter 开始 · 右键/Esc 取消"
                 : "拖动选择区域 · 双击或 Enter 完成 · 右键/Esc 取消";
 
@@ -767,6 +769,8 @@ namespace SnapPin
             if (HotkeyDef.Matches(cfg.EditorPinHotkey, keyData)) { PinWork(); return true; }
             if (HotkeyDef.Matches(cfg.EditorUndoHotkey, keyData)) { UndoWork(); return true; }
             if (HotkeyDef.Matches(cfg.EditorRedoHotkey, keyData)) { RedoWork(); return true; }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.O))
+            { OnToolbarCommand(EditorToolbar.IconOcr); return true; }
             return false;
         }
 
@@ -1353,6 +1357,16 @@ namespace SnapPin
                     Cursor = Cursors.Cross;
                     ShowOptionsForTool();
                     break;
+                case EditorToolbar.IconOcr:
+                    OcrForm.Open(this, _work);
+                    return;
+                case EditorToolbar.IconRecord:
+                    if (HasWorkChanges() && MessageBox.Show(this,
+                        "录屏会关闭当前截图，未保存的标注将丢失。继续吗？", "区域录屏",
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                    if (RecordForm.Open(SelectedScreenRect)) Close();
+                    return;
                 case EditorToolbar.IconMount:
                     MountWork();
                     return;

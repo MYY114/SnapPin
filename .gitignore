@@ -7,3 +7,5 @@ build_out.txt
 dist/
 installer/Output/
 installer/runtime/
+
+tools/ffmpeg.exe

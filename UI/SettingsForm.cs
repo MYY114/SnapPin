@@ -489,7 +489,8 @@ namespace SnapPin
 
             Version version = Assembly.GetExecutingAssembly().GetName().Version;
             Label ver = new Label();
-            ver.Text = "版本 " + version.ToString(3);
+            var infoVersion = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+            ver.Text = "版本 " + (infoVersion?.InformationalVersion.Split('+')[0] ?? version.ToString(3));
             ver.AutoSize = true;
             ver.ForeColor = Muted;
             ver.Margin = new Padding(0, 0, 0, 8);
@@ -522,7 +523,9 @@ namespace SnapPin
                 { "鼠标穿透", AppSettings.Current.PassThroughHotkey },
                 { "复制 / 保存 / 贴图", AppSettings.Current.EditorCopyHotkey + " / " + AppSettings.Current.EditorSaveHotkey + " / " + AppSettings.Current.EditorPinHotkey },
                 { "撤销 / 重做", AppSettings.Current.EditorUndoHotkey + " / " + AppSettings.Current.EditorRedoHotkey },
-                { "吸管取色", AppSettings.Current.EditorEyedropperHotkey }
+                { "吸管取色", AppSettings.Current.EditorEyedropperHotkey },
+                { "识别文字", "Ctrl+Shift+O" },
+                { "结束录屏", "F9" }
             };
 
             for (int i = 0; i < keys.GetLength(0); i++)

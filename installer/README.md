@@ -24,6 +24,7 @@ installer/runtime/ndp48-x86-x64-allos-enu.exe
 
 ```powershell
 Set-Location <SnapPin 项目根>
+.\tools\Get-Encoder.ps1
 dotnet build SnapPin.csproj -c Release
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\SnapPin.iss
 ```

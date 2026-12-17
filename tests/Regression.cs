@@ -272,7 +272,7 @@ internal static partial class Checks
         using (var f = (Form)Activator.CreateInstance(T("EditorForm"), Blank(320, 280)))
         {
             var bar = (Control)Field(f, "_bar");
-            for (int i = 0; i < 15; i++)
+            for (int i = 0; i < 17; i++)
             {
                 Rectangle area = (Rectangle)Call(bar, "ButtonRect", i);
                 var center = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);

@@ -480,6 +480,12 @@ namespace SnapPin
                 case EditorToolbar.IconEraser:
                     SetTool(_tool == EditorTool.Eraser ? EditorTool.Mouse : EditorTool.Eraser);
                     break;
+                case EditorToolbar.IconOcr:
+                    OcrForm.Open(this, _bmp);
+                    break;
+                case EditorToolbar.IconRecord:
+                    RecordForm.Open(_canvas.RectangleToScreen(_canvas.ClientRectangle));
+                    break;
                 case EditorToolbar.IconMount:
                     MountCurrent();
                     break;
@@ -1595,7 +1601,6 @@ namespace SnapPin
         {
             base.OnKeyDown(e);
             if (_options.EditingValue) return;
-
             if (e.KeyCode == Keys.Space && !e.Control && !e.Alt)
             {
                 _spaceDown = true;
@@ -1641,6 +1646,8 @@ namespace SnapPin
             else if (HotkeyDef.Matches(cfg.EditorCopyHotkey, e.KeyData)) { CopyToClipboard(); e.Handled = true; }
             else if (HotkeyDef.Matches(cfg.EditorSaveHotkey, e.KeyData)) { SaveToFile(); e.Handled = true; }
             else if (HotkeyDef.Matches(cfg.EditorPinHotkey, e.KeyData)) { PinIt(); e.Handled = true; }
+            else if (e.KeyData == (Keys.Control | Keys.Shift | Keys.O))
+            { e.SuppressKeyPress = true; OcrForm.Open(this, _bmp); }
             else if (e.KeyCode == Keys.Escape)
             {
                 if (_pickingInk) SetPickingInk(false);

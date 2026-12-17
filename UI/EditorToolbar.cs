@@ -16,15 +16,17 @@ namespace SnapPin
         public const int IconMosaic = 5;
         public const int IconText = 6;
         public const int IconEraser = 7;
-        public const int IconMount = 8; // 顶部挂载：替代原吸管预留空槽
-        public const int IconUndo = 9;
-        public const int IconRedo = 10;
-        public const int IconClose = 11;
-        public const int IconPin = 12;
-        public const int IconSave = 13;
-        public const int IconCopy = 14;
+        public const int IconOcr = 8;
+        public const int IconRecord = 9;
+        public const int IconMount = 10; // 顶部挂载：替代原吸管预留空槽
+        public const int IconUndo = 11;
+        public const int IconRedo = 12;
+        public const int IconClose = 13;
+        public const int IconPin = 14;
+        public const int IconSave = 15;
+        public const int IconCopy = 16;
 
-        private const int Slot = 34, Pad = 6, Count = 15, Gap = 8;
+        private const int Slot = 34, Pad = 6, Count = 17, Gap = 8;
         private const int ButtonHeight = 32, IconSize = 18;
         private const int CopyExtra = 34;
         private static readonly Color BarBack = Color.White;
@@ -162,7 +164,7 @@ namespace SnapPin
         private static int XFor(int index)
         {
             return Pad + index * Slot + (index >= IconShape ? Gap : 0)
-                + (index >= IconMount ? Gap : 0) + (index >= IconClose ? Gap : 0);
+                + (index >= IconOcr ? Gap : 0) + (index >= IconClose ? Gap : 0);
         }
 
         private Rectangle ButtonRect(int index)
@@ -205,6 +207,8 @@ namespace SnapPin
                 case IconMosaic: return "马赛克";
                 case IconText: return "文字  ·  点击画面输入，滚轮调字号";
                 case IconEraser: return "橡皮擦";
+                case IconOcr: return "识别文字  ·  Ctrl+Shift+O";
+                case IconRecord: return "录制此区域  ·  MP4 / GIF";
                 case IconMount: return "顶部挂载：悬停展开缩略图，可拖出为图片文件";
                 case IconUndo: return "撤销  " + Hk(AppSettings.Current.EditorUndoHotkey);
                 case IconRedo: return "重做  " + Hk(AppSettings.Current.EditorRedoHotkey);
@@ -266,7 +270,7 @@ namespace SnapPin
                 if (i == IconCopy)
                     TextRenderer.DrawText(g, "复制", _copyFont, new Rectangle(r.X + 26, r.Y, 38, r.Height),
                         Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-                if (i == IconShape || i == IconMount || i == IconClose)
+                if (i == IconShape || i == IconOcr || i == IconClose)
                     using (var sep = new Pen(SeparatorColor))
                         g.DrawLine(sep, r.Left - Gap / 2, 12, r.Left - Gap / 2, Height - 12);
             }
@@ -383,6 +387,19 @@ namespace SnapPin
                     case IconMosaic: DrawMosaicIcon(g, pen, l, t, c); break;
                     case IconText: DrawTextIcon(g, c, box); break;
                     case IconEraser: DrawEraserIcon(g, pen, l, t, c); break;
+                    case IconOcr:
+                        g.DrawLine(pen,l+1,t+5,l+1,t+1); g.DrawLine(pen,l+1,t+1,l+5,t+1);
+                        g.DrawLine(pen,l+13,t+1,l+17,t+1); g.DrawLine(pen,l+17,t+1,l+17,t+5);
+                        g.DrawLine(pen,l+1,t+13,l+1,t+17); g.DrawLine(pen,l+1,t+17,l+5,t+17);
+                        g.DrawLine(pen,l+13,t+17,l+17,t+17); g.DrawLine(pen,l+17,t+17,l+17,t+13);
+                        g.DrawLine(pen,l+5,t+14,l+9,t+4); g.DrawLine(pen,l+9,t+4,l+13,t+14);
+                        g.DrawLine(pen,l+7,t+10,l+11,t+10);
+                        break;
+                    case IconRecord:
+                        g.DrawRectangle(pen,l+1,t+3,12,12);
+                        g.DrawLines(pen,new[] {new PointF(l+13,t+7),new PointF(l+17,t+4),new PointF(l+17,t+14),new PointF(l+13,t+11)});
+                        using (var fill = new SolidBrush(UiTheme.Danger)) g.FillEllipse(fill,l+4,t+6,6,6);
+                        break;
                     case IconMount: DrawMountIcon(g, pen, l, t, c); break;
                     case IconUndo: DrawUndoIcon(g, pen, l, t, false); break;
                     case IconRedo: DrawUndoIcon(g, pen, l, t, true); break;

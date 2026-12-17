@@ -37,6 +37,8 @@ internal static partial class Checks
                 case "overlay": Paint(true, 1920, 1080); break;
                 case "long": Paint(false, 960, 5400); break;
                 case "scroll": Stitch(false, 1024, 600, 240, 32); break;
+                case "ocr": CheckOcr(args.Length > 2 ? args[2] : null); break;
+                case "video": CheckVideo(args[2]); break;
                 case "test": Regression(); break;
                 case "preview": Preview(args[2]); break;
                 default: throw new ArgumentException(args[1]);

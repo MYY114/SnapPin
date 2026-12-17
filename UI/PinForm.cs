@@ -9,7 +9,7 @@ using System.Windows.Forms;
 namespace SnapPin
 {
     /// <summary>置顶贴图窗口：拖动、滚轮缩放、Ctrl+滚轮调透明度、右键菜单、双击关闭。</summary>
-    internal sealed class PinForm : Form
+    internal sealed partial class PinForm : Form
     {
         private static readonly Color Accent = Color.FromArgb(30, 136, 229);
         private static readonly List<PinForm> OpenPins = new List<PinForm>();
@@ -97,6 +97,9 @@ namespace SnapPin
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Font = new Font("Microsoft YaHei", 9f);
 
+            menu.Items.Add("识别文字…     Ctrl+Shift+O", null, delegate { ReadPin(); });
+            menu.Items.Add("撤销文字标记   Ctrl+Z", null, delegate { UndoMark(); });
+            menu.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem copy = new ToolStripMenuItem("复制到剪贴板");
             copy.Click += delegate { CopyImage(); };
             menu.Items.Add(copy);
@@ -257,6 +260,7 @@ namespace SnapPin
         {
             try
             {
+                ResetPinText();
                 _bmp.RotateFlip(type);
                 ApplyScale();
             }
@@ -290,6 +294,7 @@ namespace SnapPin
 
         private void ReplaceBitmap(Bitmap next)
         {
+            ResetPinText();
             Bitmap old = _bmp;
             _bmp = next;
             if (old != null) old.Dispose();
@@ -337,6 +342,7 @@ namespace SnapPin
                 : System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
             g.DrawImage(_bmp, new Rectangle(1, 1, ClientSize.Width - 2, ClientSize.Height - 2));
 
+            PaintSelection(g);
             using (Pen p = new Pen(Accent, 1f))
                 g.DrawRectangle(p, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
         }
@@ -354,6 +360,16 @@ namespace SnapPin
                 return;
             }
 
+            ClearSelection();
+            int word = WordAt(e.Location);
+            if (word >= 0 && (ModifierKeys & Keys.Control) == 0)
+            {
+                _startWord = _endWord = word;
+                _selecting = true;
+                Capture = true;
+                Invalidate();
+                return;
+            }
             _dragging = true;
             _dragPoint = e.Location;
         }
@@ -362,6 +378,14 @@ namespace SnapPin
         {
             base.OnMouseMove(e);
 
+            if (_selecting)
+            {
+                int next = WordAt(e.Location);
+                if (next >= 0 && _endWord != next) { _endWord = next; Invalidate(); }
+                return;
+            }
+            if (!_resizing && !_dragging && _scan == null)
+                Cursor = WordAt(e.Location) >= 0 && (ModifierKeys & Keys.Control) == 0 ? Cursors.IBeam : Cursors.Default;
             if (_resizing)
             {
                 int w = Math.Max(24, _dragSize.Width + (e.X - _dragPoint.X));
@@ -379,6 +403,13 @@ namespace SnapPin
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (_selecting && e.Button == MouseButtons.Left)
+            {
+                _selecting = false;
+                Capture = false;
+                ShowWordMenu(e.Location);
+                return;
+            }
             _dragging = false;
             _resizing = false;
         }
@@ -409,7 +440,10 @@ namespace SnapPin
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Escape) Close();
+            if (e.KeyCode == Keys.Escape) { if (First >= 0) ClearSelection(); else Close(); }
+            else if (e.Control && e.Shift && e.KeyCode == Keys.O) ReadPin();
+            else if (e.Control && e.KeyCode == Keys.Z) UndoMark();
+            else if (e.Control && e.KeyCode == Keys.C && First >= 0) CopyWords();
             else if (e.Control && e.KeyCode == Keys.C) CopyImage();
         }
 
@@ -454,6 +488,8 @@ namespace SnapPin
             if (disposing)
             {
                 OpenPins.Remove(this);
+                ResetPinText();
+                _selectionMenu?.Dispose();
                 ContextMenuStrip?.Dispose();
                 _bmp?.Dispose();
             }
