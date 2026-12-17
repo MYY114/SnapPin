@@ -42,21 +42,28 @@ namespace SnapPin
                 throw new ArgumentException("截图区域无效");
 
             Bitmap bmp = new Bitmap(screenRect.Width, screenRect.Height, PixelFormat.Format32bppArgb);
+            try
+            {
+                CopyTo(bmp, screenRect.Location, includeCursor);
+                return bmp;
+            }
+            catch { bmp.Dispose(); throw; }
+        }
+
+        public static void CopyTo(Bitmap bmp, Point location, bool includeCursor)
+        {
             using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.CopyFromScreen(screenRect.Left, screenRect.Top, 0, 0, screenRect.Size,
-                    CopyPixelOperation.SourceCopy);
-
-                if (includeCursor) DrawCursor(g, screenRect);
+                g.CopyFromScreen(location, Point.Empty, bmp.Size, CopyPixelOperation.SourceCopy);
+                if (includeCursor) DrawCursor(g, new Rectangle(location, bmp.Size));
             }
-            return bmp;
         }
 
         /// <summary>把当前鼠标指针画进截图（按热点对齐）。</summary>
         public static void DrawCursor(Graphics g, Rectangle screenRect)
         {
             NativeMethods.CURSORINFO ci = new NativeMethods.CURSORINFO();
-            ci.cbSize = Marshal.SizeOf(typeof(NativeMethods.CURSORINFO));
+            ci.cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>();
             if (!NativeMethods.GetCursorInfo(ref ci)) return;
             if ((ci.flags & NativeMethods.CURSOR_SHOWING) == 0) return;
 
@@ -99,7 +106,7 @@ namespace SnapPin
 
         public static string ToHex(Color c)
         {
-            return string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+            return string.Format(System.Globalization.CultureInfo.CurrentCulture, "#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
         }
     }
 }

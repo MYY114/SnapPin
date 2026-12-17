@@ -10,10 +10,10 @@ namespace SnapPin
     /// <summary>长截图的抓帧/拼接控制条。支持自动/手动滚动，并可选择向下或向上拼接。</summary>
     internal sealed class ScrollCaptureBar : Form
     {
-        private static readonly Color Accent = Color.FromArgb(30, 136, 229);
-        private static readonly Color PageBack = Color.FromArgb(247, 248, 250);
-        private static readonly Color Muted = Color.FromArgb(120, 126, 134);
-        private static readonly Color BorderColor = Color.FromArgb(214, 218, 224);
+        private static readonly Color Accent = UiTheme.Accent;
+        private static readonly Color PageBack = Color.White;
+        private static readonly Color Muted = UiTheme.Muted;
+        private static readonly Color BorderColor = UiTheme.Line;
 
         private readonly Rectangle _rect;
         private readonly Label _status = new Label();
@@ -21,23 +21,21 @@ namespace SnapPin
         private readonly Label _directionLabel = new Label();
         private readonly RadioButton _downRadio = new RadioButton();
         private readonly RadioButton _upRadio = new RadioButton();
-        private readonly Button _autoBtn = new Button();
-        private readonly Button _manualBtn = new Button();
-        private readonly Button _doneBtn = new Button();
-        private readonly Button _cancelBtn = new Button();
+        private readonly Button _autoBtn = new ActionButton { Primary = true };
+        private readonly Button _manualBtn = new ActionButton();
+        private readonly Button _doneBtn = new ActionButton { Primary = true };
+        private readonly Button _cancelBtn = new ActionButton();
 
-        private Bitmap _acc;
+        private CancellationTokenSource _stop;
+        private bool _finishRequested;
         private bool _running;
         private bool _manualMode;
         private bool _scrollUp;
-        private int _frames;
-        private int _noNew;
         private bool _dragging;
         private Point _dragOffset;
-        private readonly System.Windows.Forms.Timer _manualTimer = new System.Windows.Forms.Timer();
-        private readonly object _sync = new object();
         private bool _closed;
-        private Task _autoTask;
+        private bool _escapeHotkeyRegistered;
+        private const int EscapeHotkeyId = 0x5346;
         private bool _enterHotkeyRegistered;
 
         private const int EnterHotkeyId = 0x5345;
@@ -57,7 +55,7 @@ namespace SnapPin
             BackColor = PageBack;
             ForeColor = Color.FromArgb(45, 48, 54);
             Font = new Font("Microsoft YaHei UI", 9f);
-            ClientSize = new Size(620, 108);
+            ClientSize = new Size(620, 120);
             KeyPreview = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -106,9 +104,9 @@ namespace SnapPin
         private void ApplyRoundedRegion()
         {
             IntPtr h = CreateRoundRectRgn(0, 0, Width + 1, Height + 1, 12, 12);
-            Region old = Region;
-            Region = Region.FromHrgn(h);
-            if (old != null) old.Dispose();
+            if (h == IntPtr.Zero) return;
+            try { Region = Region.FromHrgn(h); }
+            finally { NativeMethods.DeleteObject(h); }
         }
 
         private void DragStart(object sender, MouseEventArgs e)
@@ -140,27 +138,27 @@ namespace SnapPin
 
         private void BuildUi()
         {
-            _status.SetBounds(14, 10, 592, 20);
-            _status.Text = "长截图  ·  选区 " + _rect.Width + " × " + _rect.Height + "  准备就绪";
+            _status.SetBounds(16, 12, 584, 22);
+            _status.Text = "滚动截图    ·    " + _rect.Width + " × " + _rect.Height + " px";
             _status.ForeColor = Color.FromArgb(55, 58, 64);
             _status.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
 
-            _hint.SetBounds(14, 31, 592, 18);
+            _hint.SetBounds(16, 37, 584, 20);
             _hint.ForeColor = Muted;
             _hint.Font = new Font("Microsoft YaHei UI", 8.5f);
 
-            _directionLabel.SetBounds(14, 64, 82, 24);
+            _directionLabel.SetBounds(16, 72, 76, 24);
             _directionLabel.Text = "滚动方向";
             _directionLabel.ForeColor = Color.FromArgb(80, 86, 94);
             _directionLabel.TextAlign = ContentAlignment.MiddleLeft;
 
-            _downRadio.SetBounds(98, 62, 72, 28);
+            _downRadio.SetBounds(94, 68, 72, 32);
             _downRadio.Text = "向下";
             _downRadio.TextAlign = ContentAlignment.MiddleCenter;
             _downRadio.Appearance = Appearance.Button;
             _downRadio.FlatStyle = FlatStyle.Flat;
             _downRadio.FlatAppearance.BorderColor = BorderColor;
-            _downRadio.FlatAppearance.CheckedBackColor = Accent;
+            _downRadio.FlatAppearance.CheckedBackColor = UiTheme.Selected;
             _downRadio.BackColor = Color.White;
             _downRadio.ForeColor = Color.FromArgb(55, 58, 64);
             _downRadio.Checked = true;
@@ -174,13 +172,13 @@ namespace SnapPin
                 }
             };
 
-            _upRadio.SetBounds(174, 62, 72, 28);
+            _upRadio.SetBounds(165, 68, 72, 32);
             _upRadio.Text = "向上";
             _upRadio.TextAlign = ContentAlignment.MiddleCenter;
             _upRadio.Appearance = Appearance.Button;
             _upRadio.FlatStyle = FlatStyle.Flat;
             _upRadio.FlatAppearance.BorderColor = BorderColor;
-            _upRadio.FlatAppearance.CheckedBackColor = Accent;
+            _upRadio.FlatAppearance.CheckedBackColor = UiTheme.Selected;
             _upRadio.BackColor = Color.White;
             _upRadio.ForeColor = Color.FromArgb(55, 58, 64);
             _upRadio.CheckedChanged += delegate
@@ -193,23 +191,24 @@ namespace SnapPin
                 }
             };
 
-            _autoBtn.SetBounds(264, 62, 100, 30);
+            _autoBtn.SetBounds(308, 68, 104, 32);
             _autoBtn.Text = "自动滚动";
             StyleAccent(_autoBtn);
-            _autoBtn.Click += delegate { StartAuto(); };
+            _autoBtn.Click += delegate { StartCapture(false); };
 
-            _manualBtn.SetBounds(370, 62, 100, 30);
+            _manualBtn.SetBounds(420, 68, 104, 32);
             _manualBtn.Text = "手动滚动";
             StyleFlat(_manualBtn);
-            _manualBtn.Click += delegate { StartManual(); };
+            _manualBtn.Click += delegate { StartCapture(true); };
 
-            _doneBtn.SetBounds(478, 62, 58, 30);
+            _doneBtn.SetBounds(478, 68, 58, 32);
             _doneBtn.Text = "完成";
             _doneBtn.Enabled = false;
+            _doneBtn.Visible = false;
             StyleFlat(_doneBtn);
             _doneBtn.Click += delegate { Finish(); };
 
-            _cancelBtn.SetBounds(542, 62, 58, 30);
+            _cancelBtn.SetBounds(542, 68, 58, 32);
             _cancelBtn.Text = "取消";
             StyleFlat(_cancelBtn);
             _cancelBtn.Click += delegate
@@ -227,9 +226,6 @@ namespace SnapPin
             Controls.Add(_manualBtn);
             Controls.Add(_doneBtn);
             Controls.Add(_cancelBtn);
-
-            _manualTimer.Interval = 800;
-            _manualTimer.Tick += delegate { CaptureOnce(); };
 
             AcceptButton = _autoBtn;
             CancelButton = _cancelBtn;
@@ -263,12 +259,12 @@ namespace SnapPin
             Color normalBack = Color.White;
             Color normalFore = Color.FromArgb(55, 58, 64);
 
-            _downRadio.BackColor = _downRadio.Checked ? Accent : normalBack;
-            _downRadio.ForeColor = _downRadio.Checked ? Color.White : normalFore;
-            _upRadio.BackColor = _upRadio.Checked ? Accent : normalBack;
-            _upRadio.ForeColor = _upRadio.Checked ? Color.White : normalFore;
-            _downRadio.FlatAppearance.BorderSize = _downRadio.Checked ? 0 : 1;
-            _upRadio.FlatAppearance.BorderSize = _upRadio.Checked ? 0 : 1;
+            _downRadio.BackColor = _downRadio.Checked ? UiTheme.Selected : normalBack;
+            _downRadio.ForeColor = _downRadio.Checked ? Accent : normalFore;
+            _upRadio.BackColor = _upRadio.Checked ? UiTheme.Selected : normalBack;
+            _upRadio.ForeColor = _upRadio.Checked ? Accent : normalFore;
+            _downRadio.FlatAppearance.BorderColor = _downRadio.Checked ? Accent : UiTheme.Line;
+            _upRadio.FlatAppearance.BorderColor = _upRadio.Checked ? Accent : UiTheme.Line;
         }
 
         private void UpdateHint()
@@ -277,38 +273,152 @@ namespace SnapPin
             if (_running)
             {
                 if (_manualMode)
-                    _hint.Text = "请自己向" + direction + "滚动目标窗口，拼接满意后点“完成”";
+                    _hint.Text = "请自行" + direction + "滚动目标窗口，拼接满意后点“完成”";
                 else
                     _hint.Text = "光标请停在被截窗口内，自动" + direction + "滚动中…（Enter 停止并编辑，Esc 取消）";
             }
             else
             {
-                _hint.Text = "自动模式：光标停在被截窗口内，程序会自己" + direction + "滚动并拼接";
+                _hint.Text = "自动模式会" + direction + "滚动目标窗口。需要自己控制速度时，选择手动滚动。";
             }
         }
 
-        // ───────── 自动模式 ─────────
-
-        private void StartAuto()
+        // 事件处理和状态更新始终在 UI 线程；抓帧任务串行使用同一个会话。
+        // 关闭只发出取消信号。最后一个任务完成后，由本方法释放图块。
+        private async void StartCapture(bool manual)
         {
-            if (_running) return;
+            if (_stop != null || _closed) return;
             _running = true;
-            _manualMode = false;
-            SetRunningState();
+            _manualMode = manual;
+            _finishRequested = false;
+            _stop = new CancellationTokenSource();
+            CancellationToken token = _stop.Token;
+            bool up = _scrollUp;
+            _autoBtn.Enabled = _manualBtn.Enabled = _downRadio.Enabled = _upRadio.Enabled = false;
+            _doneBtn.Visible = true;
+            _doneBtn.Enabled = true;
+            _doneBtn.Text = "完成并编辑";
+            _doneBtn.SetBounds(398, 68, 126, 32);
+            _autoBtn.Visible = _manualBtn.Visible = false;
             UpdateHint();
-            TryRegisterEnterHotkey();
+            if (!manual) RegisterStopHotkeys();
 
-            _autoTask = Task.Run((Action)AutoLoop);
+            using (var session = new StitchSession(up))
+            {
+                try
+                {
+                    Point center = new Point(_rect.Left + _rect.Width / 2, _rect.Top + _rect.Height / 2);
+                    var pt = new NativeMethods.POINT { X = center.X, Y = center.Y };
+                    NativeMethods.SetCursorPos(center.X, center.Y);
+                    IntPtr hwnd = NativeMethods.GetAncestor(NativeMethods.WindowFromPoint(pt), NativeMethods.GA_ROOT);
+                    if (hwnd != IntPtr.Zero) NativeMethods.SetForegroundWindow(hwnd);
+                    if (!manual) await Task.Delay(220, token);
+                    await GrabAsync(session, token);
+                    int noNew = 0;
+                    int delta = up ? 480 : -480;
+                    for (int i = 0; manual || i < 400; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        _status.Text = string.Format(System.Globalization.CultureInfo.CurrentCulture, "已拼接 {0} 帧 · 当前长度 {1} px · {2}滚动中…",
+                            session.Frames, session.Height, up ? "向上" : "向下");
+                        if (!manual && !NativeMethods.PostWheel(NativeMethods.WindowFromPoint(pt), center.X, center.Y, delta))
+                            NativeMethods.ScrollWheel(delta);
+
+                        await Task.Delay(manual ? 800 : 420, token);
+                        bool added = await GrabAsync(session, token);
+                        token.ThrowIfCancellationRequested();
+                        if (!manual && !added)
+                        {
+                            // 某些应用不响应窗口消息，补发一次真实滚轮。
+                            NativeMethods.ScrollWheel(delta);
+                            await Task.Delay(420, token);
+                            added = await GrabAsync(session, token);
+                        }
+                        if (added) noNew = 0;
+                        else if (!manual && ++noNew >= 3) break;
+                    }
+                    _finishRequested = true;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    if (!_closed)
+                    {
+                        _finishRequested = session.Frames > 0;
+                        UnregisterStopHotkeys();
+                        MessageBox.Show(this, "抓取失败：" + ex.Message +
+                            (_finishRequested ? "\n将保留已拼接的画面。" : ""), "SnapPin",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }
+                finally
+                {
+                    _running = false;
+                    UnregisterStopHotkeys();
+                }
+
+                try
+                {
+                    if (!_finishRequested || _closed) return;
+                    _doneBtn.Enabled = false;
+                    _status.Text = "正在合成长截图…";
+                    _hint.Text = "按 Esc 取消";
+                    // 第一次等待尚未结束时按 Enter 也能拿到第一帧。
+                    if (session.Frames == 0) await GrabAsync(session, CancellationToken.None);
+                    if (_closed) return;
+                    Bitmap result = await Task.Run(() => session.Finish());
+                    EditorForm editor = null;
+                    try
+                    {
+                        if (_closed || result == null) return;
+                        editor = new EditorForm(result);
+                        result = null;
+                        editor.Show();
+                        editor.Activate();
+                        editor.BringToFront();
+                        editor = null;
+                    }
+                    finally
+                    {
+                        editor?.Dispose();
+                        result?.Dispose();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!_closed) MessageBox.Show(this, "长截图生成失败：" + ex.Message, "SnapPin",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                finally
+                {
+                    _stop.Dispose();
+                    _stop = null;
+                    if (!_closed) Close();
+                }
+            }
         }
 
-        private void TryRegisterEnterHotkey()
+        private Task<bool> GrabAsync(StitchSession session, CancellationToken token)
+        {
+            return Task.Run(() =>
+            {
+                using (Bitmap frame = ScreenCapture.Capture(_rect))
+                    return session.TryAdd(frame);
+            }, token);
+        }
+
+        private void RegisterStopHotkeys()
         {
             if (_enterHotkeyRegistered || !IsHandleCreated) return;
             try
             {
                 // 自动滚动时目标窗口会拿到前台焦点，必须用全局热键才能收到 Enter。
                 _enterHotkeyRegistered = NativeMethods.RegisterHotKey(
-                    Handle, EnterHotkeyId, 0, (uint)Keys.Enter);
+                    Handle, EnterHotkeyId, NativeMethods.MOD_NOREPEAT, (uint)Keys.Enter);
+                _escapeHotkeyRegistered = NativeMethods.RegisterHotKey(
+                    Handle, EscapeHotkeyId, NativeMethods.MOD_NOREPEAT, (uint)Keys.Escape);
+                if (!_enterHotkeyRegistered || !_escapeHotkeyRegistered)
+                    _hint.Text = "全局快捷键被占用，可点击“完成”进入编辑或“取消”退出。";
             }
             catch
             {
@@ -316,19 +426,29 @@ namespace SnapPin
             }
         }
 
-        private void UnregisterEnterHotkey()
+        private void UnregisterStopHotkeys()
         {
+            if (_escapeHotkeyRegistered)
+            {
+                _escapeHotkeyRegistered = false;
+                if (IsHandleCreated) NativeMethods.UnregisterHotKey(Handle, EscapeHotkeyId);
+            }
             if (!_enterHotkeyRegistered) return;
             _enterHotkeyRegistered = false;
-            try { NativeMethods.UnregisterHotKey(Handle, EnterHotkeyId); }
+            try { if (IsHandleCreated) NativeMethods.UnregisterHotKey(Handle, EnterHotkeyId); }
             catch { }
         }
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == EscapeHotkeyId)
+            {
+                Close();
+                return;
+            }
             if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == EnterHotkeyId)
             {
-                if (_running) StopAutoAndFinish();
+                if (_running) Finish();
                 return;
             }
             base.WndProc(ref m);
@@ -338,310 +458,31 @@ namespace SnapPin
         {
             if ((keyData & Keys.KeyCode) == Keys.Enter && _running)
             {
-                StopAutoAndFinish();
+                Finish();
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
-        private void StopAutoAndFinish()
+        private void Finish()
         {
             if (!_running) return;
             _running = false;
-            _manualTimer.Stop();
-            _status.Text = "已停止滚动，正在进入编辑…";
-            UpdateHint();
-            _hint.Text = "已停止自动滚动，正在打开编辑界面…";
-            Finish();
-        }
-
-        private void AutoLoop()
-        {
-            try
-            {
-                // 把焦点交给目标窗口：光标移到选区中心，并把根窗口拉到前台
-                Point center = new Point(_rect.Left + _rect.Width / 2, _rect.Top + _rect.Height / 2);
-                NativeMethods.SetCursorPos(center.X, center.Y);
-                NativeMethods.POINT pt;
-                pt.X = center.X;
-                pt.Y = center.Y;
-                IntPtr hwnd = NativeMethods.GetAncestor(NativeMethods.WindowFromPoint(pt), NativeMethods.GA_ROOT);
-                if (hwnd != IntPtr.Zero) NativeMethods.SetForegroundWindow(hwnd);
-                Thread.Sleep(220);
-
-                Bitmap first = ScreenCapture.Capture(_rect);
-                lock (_sync) _acc = first;
-                _frames = 1;
-                ReportStatus();
-
-                for (int i = 0; i < 400 && _running; i++)
-                {
-                    NativeMethods.POINT cpt;
-                    cpt.X = center.X;
-                    cpt.Y = center.Y;
-                    IntPtr child = NativeMethods.WindowFromPoint(cpt);
-                    int delta = _scrollUp ? 480 : -480;
-                    bool posted = NativeMethods.PostWheel(child, center.X, center.Y, delta);
-                    if (!posted) NativeMethods.ScrollWheel(delta);
-                    Thread.Sleep(420);
-                    if (!_running)
-                    {
-                        break;
-                    }
-
-                    Bitmap frame = ScreenCapture.Capture(_rect);
-                    StitchEngine.MatchResult match;
-                    Bitmap current;
-                    lock (_sync) current = _acc;
-                    if (current == null)
-                    {
-                        frame.Dispose();
-                        break;
-                    }
-
-                    match = _scrollUp
-                        ? StitchEngine.AnalyzeUp(current, frame)
-                        : StitchEngine.Analyze(current, frame);
-
-                    // 有些程序只接受真实滚轮输入，PostMessage 不生效；此时补发一次 SendInput。
-                    if (match.SameAsPrevious || !match.HasNewContent)
-                    {
-                        frame.Dispose();
-                        NativeMethods.ScrollWheel(delta);
-                        Thread.Sleep(420);
-                        if (!_running) break;
-                        frame = ScreenCapture.Capture(_rect);
-                        match = _scrollUp
-                            ? StitchEngine.AnalyzeUp(current, frame)
-                            : StitchEngine.Analyze(current, frame);
-                    }
-
-                    if (!_running)
-                    {
-                        frame.Dispose();
-                        break;
-                    }
-
-                    if (match.SameAsPrevious || !match.HasNewContent)
-                    {
-                        frame.Dispose();
-                        _noNew++;
-                        if (_noNew >= 3) break;
-                        continue;
-                    }
-
-                    _noNew = 0;
-                    Bitmap merged = _scrollUp
-                        ? StitchEngine.AppendUp(current, frame, match.Overlap)
-                        : StitchEngine.Append(current, frame, match.Overlap);
-                    frame.Dispose();
-
-                    lock (_sync)
-                    {
-                        if (!_running)
-                        {
-                            merged.Dispose();
-                            break;
-                        }
-                        if (_acc != null && !ReferenceEquals(_acc, current)) _acc.Dispose();
-                        _acc = merged;
-                    }
-                    _frames++;
-                    ReportStatus();
-                }
-            }
-            catch (Exception ex)
-            {
-                ReportText("抓取失败：" + ex.Message);
-            }
-            finally
-            {
-                if (_running)
-                {
-                    try
-                    {
-                        BeginInvoke((Action)delegate
-                        {
-                            if (!_closed) Finish();
-                        });
-                    }
-                    catch
-                    {
-                        // 窗体已关闭
-                    }
-                }
-            }
-        }
-
-        private void ReportStatus()
-        {
-            int height = 0;
-            lock (_sync) if (_acc != null) height = _acc.Height;
-            ReportText(string.Format("已拼接 {0} 帧 · 当前长度 {1} px · 继续{2}滚动中…",
-                _frames, height, _scrollUp ? "向上" : "向下"));
-        }
-
-        private void ReportText(string text)
-        {
-            if (_closed || IsDisposed) return;
-            try
-            {
-                BeginInvoke((Action)delegate
-                {
-                    if (_closed) return;
-                    _status.Text = text;
-                });
-            }
-            catch
-            {
-                // 窗体已关闭
-            }
-        }
-
-        // ───────── 手动模式 ─────────
-
-        private void StartManual()
-        {
-            if (_running) return;
-            _running = true;
-            _manualMode = true;
-            SetRunningState();
-            UpdateHint();
-
-            try
-            {
-                // 先把目标窗口拉回前台，保证用户滚轮作用在被截窗口而不是控制条
-                Point center = new Point(_rect.Left + _rect.Width / 2, _rect.Top + _rect.Height / 2);
-                NativeMethods.POINT pt;
-                pt.X = center.X;
-                pt.Y = center.Y;
-                IntPtr hwnd = NativeMethods.GetAncestor(NativeMethods.WindowFromPoint(pt), NativeMethods.GA_ROOT);
-                if (hwnd != IntPtr.Zero)
-                {
-                    NativeMethods.SetCursorPos(center.X, center.Y);
-                    NativeMethods.SetForegroundWindow(hwnd);
-                }
-                lock (_sync) _acc = ScreenCapture.Capture(_rect);
-                _frames = 1;
-            }
-            catch (Exception ex)
-            {
-                ReportText("抓取失败：" + ex.Message);
-            }
-
-            _manualTimer.Start();
-        }
-
-        private void SetRunningState()
-        {
-            _autoBtn.Enabled = false;
-            _manualBtn.Enabled = false;
-            _downRadio.Enabled = false;
-            _upRadio.Enabled = false;
-            _doneBtn.Enabled = true;
-        }
-
-        private void CaptureOnce()
-        {
-            if (!_running || _acc == null) return;
-
-            try
-            {
-                Bitmap frame = ScreenCapture.Capture(_rect);
-                StitchEngine.MatchResult match = _scrollUp
-                    ? StitchEngine.AnalyzeUp(_acc, frame)
-                    : StitchEngine.Analyze(_acc, frame);
-
-                if (match.SameAsPrevious || !match.HasNewContent)
-                {
-                    frame.Dispose();
-                    return;
-                }
-
-                Bitmap merged = _scrollUp
-                    ? StitchEngine.AppendUp(_acc, frame, match.Overlap)
-                    : StitchEngine.Append(_acc, frame, match.Overlap);
-                frame.Dispose();
-                _acc.Dispose();
-                _acc = merged;
-                _frames++;
-                _status.Text = string.Format("已拼接 {0} 帧 · 当前长度 {1} px", _frames, _acc.Height);
-            }
-            catch (Exception ex)
-            {
-                _status.Text = "抓取失败：" + ex.Message;
-            }
-        }
-
-        // ───────── 收尾 ─────────
-
-        private void Finish()
-        {
-            if (!_running && _acc == null) return;
-            _running = false;
-            _manualTimer.Stop();
-            UnregisterEnterHotkey();
-
-            // 自动循环可能正处在抓帧/拼接中，先等它退出，避免关闭时释放 _acc 产生竞态。
-            Task auto = _autoTask;
-            _autoTask = null;
-            if (auto != null && !auto.IsCompleted)
-            {
-                try { auto.Wait(3000); }
-                catch { }
-            }
-
-            Bitmap result;
-            lock (_sync)
-            {
-                result = _acc;
-                _acc = null;
-            }
-
-            if (result == null)
-            {
-                Close();
-                return;
-            }
-
-            EditorForm editor = new EditorForm(result);
-            editor.Show();
-            editor.Activate();
-            editor.BringToFront();
-            Close();
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Enter && _running)
-            {
-                e.SuppressKeyPress = true;
-                StopAutoAndFinish();
-                return;
-            }
-            if (e.KeyCode == Keys.Escape)
-            {
-                _running = false;
-                _manualTimer.Stop();
-                UnregisterEnterHotkey();
-                Close();
-            }
+            _finishRequested = true;
+            _doneBtn.Enabled = false;
+            _status.Text = "正在结束滚动…";
+            UnregisterStopHotkeys();
+            _stop.Cancel();
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !_closed)
             {
                 _closed = true;
                 _running = false;
-                UnregisterEnterHotkey();
-                _manualTimer.Stop();
-                _manualTimer.Dispose();
-                lock (_sync)
-                {
-                    if (_acc != null) { _acc.Dispose(); _acc = null; }
-                }
+                UnregisterStopHotkeys();
+                _stop?.Cancel();
             }
             base.Dispose(disposing);
         }

@@ -8,7 +8,7 @@ namespace SnapPin
     {
         public string Text = "F1";
         public Keys Key = Keys.F1;
-        public uint Mods = 0;
+        public uint Mods;
 
         public static HotkeyDef Parse(string text)
         {
@@ -92,9 +92,16 @@ namespace SnapPin
             return k;
         }
 
+        public static bool WinPressed()
+        {
+            return (NativeMethods.GetKeyState((int)Keys.LWin) & 0x8000) != 0 ||
+                   (NativeMethods.GetKeyState((int)Keys.RWin) & 0x8000) != 0;
+        }
+
         public bool Matches(Keys keyData)
         {
-            return Key != Keys.None && ToKeyData() == keyData;
+            return Key != Keys.None && ToKeyData() == keyData &&
+                ((Mods & NativeMethods.MOD_WIN) != 0) == WinPressed();
         }
 
         public static bool Matches(string text, Keys keyData)

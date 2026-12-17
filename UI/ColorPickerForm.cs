@@ -8,14 +8,17 @@ namespace SnapPin
     internal sealed class ColorPickerForm : Form
     {
         private readonly Bitmap _screen;
+        private readonly bool _ownsScreen;
         private readonly Rectangle _bounds;
         private readonly Timer _closeTimer = new Timer();
 
         private Point _cursor;
-        private bool RgbMode { get { return (ModifierKeys & Keys.Shift) == Keys.Shift; } }
+        private string _feedback;
+        private static bool RgbMode { get { return (ModifierKeys & Keys.Shift) == Keys.Shift; } }
 
-        public ColorPickerForm(Bitmap screen, Rectangle bounds)
+        public ColorPickerForm(Bitmap screen, Rectangle bounds, bool ownsScreen = true)
         {
+            _ownsScreen = ownsScreen;
             _screen = screen;
             _bounds = bounds;
 
@@ -46,8 +49,9 @@ namespace SnapPin
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            Invalidate(ColorLoupe.Damage(_cursor, ClientSize, Rectangle.Empty));
             _cursor = e.Location;
-            Invalidate();
+            Invalidate(ColorLoupe.Damage(_cursor, ClientSize, Rectangle.Empty));
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -63,11 +67,24 @@ namespace SnapPin
 
             if (e.Button != MouseButtons.Left) return;
 
-            Color c = Sample(e.Location);
-            string text = ColorLoupe.Format(c, RgbMode);
-            try { Clipboard.SetText(text); } catch { }
+            CopyColor();
+        }
+
+        private void CopyColor()
+        {
+            string text = ColorLoupe.Format(Sample(_cursor), RgbMode);
+            _closeTimer.Stop();
+            try
+            {
+                Clipboard.SetText(text);
+                _feedback = "已复制 " + text;
+                _closeTimer.Start();
+            }
+            catch (Exception)
+            {
+                _feedback = "剪贴板忙，请按 C 重试";
+            }
             Invalidate();
-            _closeTimer.Start();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -83,11 +100,7 @@ namespace SnapPin
             }
             else if (e.KeyCode == Keys.C && !e.Control && !e.Alt)
             {
-                Color c = Sample(_cursor);
-                string text = ColorLoupe.Format(c, RgbMode);
-                try { Clipboard.SetText(text); } catch { }
-                Invalidate();
-                _closeTimer.Start();
+                CopyColor();
             }
         }
 
@@ -111,14 +124,21 @@ namespace SnapPin
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.DrawImage(_screen, 0, 0);
+            g.DrawImageUnscaled(_screen, 0, 0);
 
             using (SolidBrush dim = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
                 g.FillRectangle(dim, ClientRectangle);
 
             ColorLoupe.Draw(g, _screen, _bounds.Location,
                 new Point(_bounds.X + _cursor.X, _bounds.Y + _cursor.Y),
-                _cursor, ClientSize, (ModifierKeys & Keys.Shift) == Keys.Shift, Rectangle.Empty);
+                _cursor, ClientSize, RgbMode, Rectangle.Empty);
+            if (_feedback != null)
+            {
+                var message = new Rectangle((ClientSize.Width - 240) / 2, 24, 240, 32);
+                g.FillRectangle(Brushes.Black, message);
+                TextRenderer.DrawText(g, _feedback, Font, message, Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -126,7 +146,7 @@ namespace SnapPin
             if (disposing)
             {
                 _closeTimer.Dispose();
-                _screen.Dispose();
+                if (_ownsScreen) _screen.Dispose();
             }
             base.Dispose(disposing);
         }

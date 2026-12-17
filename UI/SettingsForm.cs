@@ -6,15 +6,25 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>
-    /// 设置窗：顶部标签分页，每一类功能一个独立页面（常规 / 快捷键 / 挂载 / 贴图 / 关于）。
-    /// </summary>
     internal sealed class SettingsForm : Form
     {
-        private static readonly Color Accent = Color.FromArgb(30, 136, 229);
-        private static readonly Color Muted = Color.FromArgb(120, 120, 126);
-        private static readonly Color PageBack = Color.FromArgb(250, 250, 252);
-        private static readonly Color TabStripBack = Color.FromArgb(243, 245, 248);
+        private static readonly Color Accent = UiTheme.Accent;
+        private static readonly Color Muted = UiTheme.Muted;
+        private static readonly Color PageBack = Color.White;
+        private static readonly string[] PageNames = { "常规", "快捷键", "顶部挂载", "贴图", "关于" };
+        private static readonly string[] Descriptions = {
+            "管理启动方式、截图选项和文件保存位置。",
+            "选中输入框后直接按键。点击右侧的 × 可停用该快捷键。",
+            "调整缩略图的尺寸、显示方式和悬停响应时间。",
+            "设置新贴图的初始外观和置顶方式。",
+            "查看版本信息和当前快捷键。"
+        };
+        private readonly Label _heading = new Label();
+        private readonly Label _intro = new Label();
+        private readonly Label _feedback = new Label();
+        private readonly Font _section;
+        private int _pageIndex;
+        private Button _save;
 
         private readonly TextBox _captureBox = new TextBox();
         private readonly TextBox _pinBox = new TextBox();
@@ -42,11 +52,12 @@ namespace SnapPin
         private readonly CheckBox _mountTile = new CheckBox();
         private readonly CheckBox _mountTopMost = new CheckBox();
 
+        private readonly Font _tabFont, _activeTabFont;
+        private readonly Font _keyFont = new Font("Segoe UI", 10f);
         private readonly List<Button> _tabButtons = new List<Button>();
         private readonly List<Panel> _pages = new List<Panel>();
         private readonly Panel _header = new Panel();
         private readonly Panel _pageHost = new Panel();
-        private readonly Panel _underline = new Panel();
 
         public SettingsForm()
         {
@@ -55,8 +66,14 @@ namespace SnapPin
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(780, 680);
-            Font = new Font("Microsoft YaHei", 9f);
+            Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
+            ClientSize = new Size(Math.Min(834, work.Width - 24), Math.Min(634, work.Height - 58));
+            Font = new Font("Microsoft YaHei UI", 9.5f);
+            _section = new Font(Font.FontFamily, 10f, FontStyle.Bold);
+            ForeColor = UiTheme.Ink;
+            DoubleBuffered = true;
+            _tabFont = new Font(Font.FontFamily, 9.5f);
+            _activeTabFont = new Font(Font.FontFamily, 9.5f, FontStyle.Bold);
             BackColor = PageBack;
 
             BuildShell();
@@ -67,101 +84,105 @@ namespace SnapPin
             BuildAboutPage();
             SetPage(0);
 
-            AcceptButton = null;
-            CancelButton = null;
         }
 
         private void BuildShell()
         {
-            Panel footer = new Panel();
-            footer.Dock = DockStyle.Bottom;
-            footer.Height = 58;
-            footer.BackColor = Color.FromArgb(249, 250, 252);
-            Controls.Add(footer);
-
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.Dock = DockStyle.Fill;
-            buttons.FlowDirection = FlowDirection.RightToLeft;
-            buttons.WrapContents = false;
-            buttons.Padding = new Padding(0, 12, 18, 0);
-
-            Button ok = new Button();
-            ok.Size = new Size(88, 32);
-            ok.Text = "保存";
-            ok.FlatStyle = FlatStyle.Flat;
-            ok.FlatAppearance.BorderSize = 0;
-            ok.BackColor = Accent;
-            ok.ForeColor = Color.White;
-            ok.Margin = new Padding(8, 0, 0, 0);
-            ok.Click += delegate { SaveAndClose(); };
-            buttons.Controls.Add(ok);
-
-            Button cancel = new Button();
-            cancel.Size = new Size(70, 32);
-            cancel.Text = "取消";
-            cancel.FlatStyle = FlatStyle.Flat;
-            cancel.FlatAppearance.BorderColor = Color.FromArgb(180, 180, 186);
-            cancel.Margin = new Padding(0);
-            cancel.Click += delegate
-            {
-                DialogResult = DialogResult.Cancel;
-                Close();
-            };
-            buttons.Controls.Add(cancel);
-
-            footer.Controls.Add(buttons);
-            CancelButton = cancel;
-
-            _header.Dock = DockStyle.Top;
-            _header.Height = 46;
-            _header.BackColor = TabStripBack;
+            _header.Dock = DockStyle.Left;
+            _header.Width = 174;
+            _header.BackColor = UiTheme.Surface;
             Controls.Add(_header);
+            var logo = new Label
+            {
+                Text = "SnapPin", Font = new Font("Segoe UI", 16, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(56, 24, 112, 38)
+            };
+            _header.Controls.Add(logo);
+            _header.Paint += (sender, e) =>
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                UiTheme.Fill(g, new Rectangle(20, 28, 31, 31), 8, UiTheme.Ink);
+                using (var p = new Pen(Color.White, 2.6f))
+                {
+                    p.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                    g.DrawLines(p, new[] { new Point(28, 42), new Point(28, 36), new Point(34, 36) });
+                    g.DrawLines(p, new[] { new Point(37, 51), new Point(43, 51), new Point(43, 45) });
+                }
+                using (var p = new Pen(UiTheme.Line)) g.DrawLine(p, _header.Width - 1, 0, _header.Width - 1, _header.Height);
+            };
 
-            FlowLayoutPanel tabs = new FlowLayoutPanel();
-            tabs.Dock = DockStyle.Fill;
-            tabs.Padding = new Padding(14, 0, 0, 0);
-            tabs.WrapContents = false;
-            _header.Controls.Add(tabs);
-
-            string[] names = { "常规", "快捷键", "挂载", "贴图", "关于" };
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < PageNames.Length; i++)
             {
                 int index = i;
-                Button tab = new Button();
-                tab.Width = 92;
-                tab.Height = 44;
-                tab.Text = names[i];
-                tab.FlatStyle = FlatStyle.Flat;
-                tab.FlatAppearance.BorderSize = 0;
-                tab.FlatAppearance.MouseOverBackColor = Color.FromArgb(234, 240, 248);
-                tab.BackColor = Color.Transparent;
-                tab.ForeColor = Color.FromArgb(62, 66, 74);
-                tab.Font = new Font(Font.FontFamily, 9.5f);
-                tab.Margin = new Padding(0, 0, 2, 0);
-                tab.Cursor = Cursors.Hand;
+                var tab = new ActionButton
+                {
+                    Text = PageNames[i], NavIndex = i, Font = _tabFont,
+                    Bounds = new Rectangle(12, 92 + 48 * i, 150, 41), TabIndex = i
+                };
                 tab.Click += delegate { SetPage(index); };
-                tabs.Controls.Add(tab);
+                _header.Controls.Add(tab);
                 _tabButtons.Add(tab);
             }
 
-            _underline.Height = 3;
-            _underline.BackColor = Accent;
-            _header.Controls.Add(_underline);
-            _underline.BringToFront();
+            var main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(30, 0, 30, 0) };
+            Controls.Add(main);
+            main.BringToFront();
+            var title = new Panel { Dock = DockStyle.Top, Height = 100 };
+            main.Controls.Add(title);
+            _heading.Font = new Font(Font.FontFamily, 16, FontStyle.Bold);
+            _heading.SetBounds(-2, 20, 400, 35);
+            _intro.ForeColor = Muted;
+            _intro.SetBounds(0, 59, 590, 26);
+            title.Controls.Add(_heading);
+            title.Controls.Add(_intro);
 
-            Panel line = new Panel();
-            line.Dock = DockStyle.Bottom;
-            line.Height = 1;
-            line.BackColor = Color.FromArgb(220, 224, 230);
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 72 };
+            main.Controls.Add(footer);
+            footer.Paint += (sender, e) => {
+                using (var p = new Pen(UiTheme.Line)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
+            };
+            var buttons = new FlowLayoutPanel {
+                Dock = DockStyle.Right, Width = 208, FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false, Padding = new Padding(0, 18, 0, 0)
+            };
+            _save = new ActionButton { Text = "保存设置", Width = 104, Height = 36,
+                Primary = true, Margin = new Padding(10, 0, 0, 0) };
+            _save.Click += delegate { SaveAndClose(); };
+            var cancel = new ActionButton { Text = "取消", Width = 78, Height = 36,
+                Margin = Padding.Empty, DialogResult = DialogResult.Cancel };
+            buttons.Controls.Add(_save);
+            buttons.Controls.Add(cancel);
+            footer.Controls.Add(buttons);
+            CancelButton = cancel;
+            _feedback.Text = "Ctrl + S   保存     ·     Esc   取消";
+            _feedback.ForeColor = Muted;
+            _feedback.Dock = DockStyle.Fill;
+            _feedback.TextAlign = ContentAlignment.MiddleLeft;
+            footer.Controls.Add(_feedback);
+            _feedback.BringToFront();
 
             _pageHost.Dock = DockStyle.Fill;
             _pageHost.BackColor = PageBack;
-            _pageHost.Padding = new Padding(18, 14, 18, 0);
-            Controls.Add(_pageHost);
+            main.Controls.Add(_pageHost);
             _pageHost.BringToFront();
+        }
 
-            line.Parent = _pageHost;
-            line.Dock = DockStyle.Top;
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // 录制框优先接收用户要设置的组合键。
+            if (!(ActiveControl is TextBox box && box.ReadOnly))
+            {
+                if (keyData == (Keys.Control | Keys.S)) { _save.PerformClick(); return true; }
+                if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+                {
+                    int step = (keyData & Keys.Shift) == 0 ? 1 : -1;
+                    SetPage((_pageIndex + step + _pages.Count) % _pages.Count);
+                    _tabButtons[_pageIndex].Focus();
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         private TableLayoutPanel NewPage(out Panel page)
@@ -181,7 +202,7 @@ namespace SnapPin
             table.ColumnCount = 3;
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150f));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78f));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 45f));
             table.RowCount = 24;
             for (int i = 0; i < 24; i++)
                 table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -191,22 +212,21 @@ namespace SnapPin
 
         private void SetPage(int index)
         {
+            _pageIndex = index;
+            _heading.Text = PageNames[index];
+            _intro.Text = Descriptions[index];
+            _pageHost.SuspendLayout();
             for (int i = 0; i < _pages.Count; i++)
-                _pages[i].Visible = i == index;
-
-            for (int i = 0; i < _tabButtons.Count; i++)
             {
-                Button tab = _tabButtons[i];
                 bool active = i == index;
-                tab.ForeColor = active ? Accent : Color.FromArgb(62, 66, 74);
-                tab.Font = new Font(Font.FontFamily, 9.5f, active ? FontStyle.Bold : FontStyle.Regular);
+                _pages[i].Visible = active;
+                Button tab = _tabButtons[i];
+                tab.ForeColor = active ? Accent : UiTheme.Muted;
+                tab.BackColor = active ? UiTheme.Selected : UiTheme.Surface;
+                tab.Font = active ? _activeTabFont : _tabFont;
             }
-
-            Button target = _tabButtons[index];
-            _underline.Left = target.Left + 10;
-            _underline.Width = target.Width - 20;
-            _underline.Top = _header.Height - 3;
-            _underline.BringToFront();
+            _pages[index].BringToFront();
+            _pageHost.ResumeLayout(true);
         }
 
         private void BuildGeneralPage()
@@ -225,49 +245,94 @@ namespace SnapPin
             _captureCursor.Text = "截图时包含鼠标指针";
             _captureCursor.Checked = AppSettings.Current.CaptureCursor;
             _captureCursor.Margin = new Padding(0, 2, 0, 2);
-            AddCheckRow(t, row++, _autoStart, _captureCursor);
+            AddCheckRow(t, row++, _autoStart);
+            AddCheckRow(t, row++, _captureCursor);
 
-            AddSection(t, row++, "图片保存目录", false);
+            AddSection(t, row++, "图片保存", false);
             AddDirRow(t, row++);
-            AddHint(t, row++, "截图保存和「另存为」默认打开这个目录。");
+            AddHint(t, row++, "使用保存快捷键时，截图会自动存入此文件夹。");
 
             AddSection(t, row++, "配置文件", false);
             Label ini = new Label();
             ini.AutoSize = true;
             ini.ForeColor = Muted;
             ini.MaximumSize = new Size(520, 0);
-            ini.Text = "设置保存在 %APPDATA%\\SnapPin\\settings.ini，可直接备份或复制到其他电脑。";
+            ini.Text = @"%APPDATA%\SnapPin\settings.ini";
             ini.Margin = new Padding(0, 2, 0, 6);
             t.Controls.Add(ini, 0, row);
             t.SetColumnSpan(ini, 3);
+            row++;
+            AddHint(t, row++, "将此文件复制到另一台电脑的相同位置，即可迁移设置。");
+            var open = new ActionButton { Text = "打开配置文件夹", Size = new Size(138, 32), Margin = new Padding(0, 6, 0, 2) };
+            open.Click += delegate
+            {
+                try
+                {
+                    string path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SnapPin");
+                    System.IO.Directory.CreateDirectory(path);
+                    System.Diagnostics.Process.Start("explorer.exe", "\"" + path + "\"");
+                }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "无法打开配置文件夹"); }
+            };
+            t.Controls.Add(open, 0, row);
         }
 
         private void BuildHotkeyPage()
         {
             Panel page;
             TableLayoutPanel t = NewPage(out page);
-            page.AutoScroll = true;
-
-            int row = 0;
-            AddSection(t, row++, "全局热键", true);
-            AddHotkeyRow(t, row++, "区域截图热键", _captureBox, AppSettings.Current.CaptureHotkey);
-            AddHotkeyRow(t, row++, "贴图热键（剪贴板）", _pinBox, AppSettings.Current.PinHotkey);
-            AddHotkeyRow(t, row++, "长截图热键", _scrollBox, AppSettings.Current.ScrollHotkey);
-            AddHotkeyRow(t, row++, "取色热键", _colorBox, AppSettings.Current.ColorHotkey);
-            AddHotkeyRow(t, row++, "屏幕标尺热键", _rulerBox, AppSettings.Current.RulerHotkey);
-            AddHotkeyRow(t, row++, "放大镜热键", _magnifierBox, AppSettings.Current.MagnifierHotkey);
-            AddHotkeyRow(t, row++, "鼠标穿透热键", _passThroughBox, AppSettings.Current.PassThroughHotkey);
-            AddHint(t, row++, "点进热键框后直接按组合键，例如 F1、Ctrl+Alt+A。");
-
-            AddSection(t, row++, "截图 / 编辑窗口快捷键", false);
-            AddHotkeyRow(t, row++, "复制到剪贴板", _editorCopyBox, AppSettings.Current.EditorCopyHotkey);
-            AddHotkeyRow(t, row++, "保存到文件", _editorSaveBox, AppSettings.Current.EditorSaveHotkey);
-            AddHotkeyRow(t, row++, "贴到屏幕", _editorPinBox, AppSettings.Current.EditorPinHotkey);
-            AddHotkeyRow(t, row++, "复制为图片文件", _editorCopyFileBox, AppSettings.Current.EditorCopyFileHotkey);
-            AddHotkeyRow(t, row++, "撤销", _editorUndoBox, AppSettings.Current.EditorUndoHotkey);
-            AddHotkeyRow(t, row++, "重做", _editorRedoBox, AppSettings.Current.EditorRedoHotkey);
-            AddHotkeyRow(t, row++, "吸管取色", _editorEyedropperBox, AppSettings.Current.EditorEyedropperHotkey);
-            AddHint(t, row++, "点右侧的小 × 可清除该项快捷键；留空表示禁用该快捷键。");
+            t.ColumnStyles.Clear();
+            t.ColumnCount = 7;
+            for (int i = 0; i < 2; i++)
+            {
+                if (i == 1) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 26));
+                t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 98));
+                t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
+            }
+            AddSection(t, 0, "全局热键", true);
+            var editor = new Label { Text = "编辑器快捷键", Font = _section, AutoSize = true,
+                Margin = new Padding(0, 6, 0, 10) };
+            t.Controls.Add(editor, 4, 0);
+            t.SetColumnSpan(editor, 3);
+            var cfg = AppSettings.Current;
+            AddHotkeyRow(t, 1, "区域截图", _captureBox, cfg.CaptureHotkey);
+            AddHotkeyRow(t, 2, "剪贴板贴图", _pinBox, cfg.PinHotkey);
+            AddHotkeyRow(t, 3, "滚动长截图", _scrollBox, cfg.ScrollHotkey);
+            AddHotkeyRow(t, 4, "取色器", _colorBox, cfg.ColorHotkey);
+            AddHotkeyRow(t, 5, "屏幕标尺", _rulerBox, cfg.RulerHotkey);
+            AddHotkeyRow(t, 6, "放大镜", _magnifierBox, cfg.MagnifierHotkey);
+            AddHotkeyRow(t, 7, "鼠标穿透", _passThroughBox, cfg.PassThroughHotkey);
+            AddHotkeyRow(t, 1, "复制图片", _editorCopyBox, cfg.EditorCopyHotkey, 4);
+            AddHotkeyRow(t, 2, "保存文件", _editorSaveBox, cfg.EditorSaveHotkey, 4);
+            AddHotkeyRow(t, 3, "贴到屏幕", _editorPinBox, cfg.EditorPinHotkey, 4);
+            AddHotkeyRow(t, 4, "复制为文件", _editorCopyFileBox, cfg.EditorCopyFileHotkey, 4);
+            AddHotkeyRow(t, 5, "撤销", _editorUndoBox, cfg.EditorUndoHotkey, 4);
+            AddHotkeyRow(t, 6, "重做", _editorRedoBox, cfg.EditorRedoHotkey, 4);
+            AddHotkeyRow(t, 7, "吸管取色", _editorEyedropperBox, cfg.EditorEyedropperHotkey, 4);
+            var reset = new ActionButton { Text = "恢复默认快捷键", Size = new Size(146, 34),
+                Margin = new Padding(0, 22, 0, 8) };
+            reset.Click += delegate
+            {
+                var d = new AppSettings();
+                _captureBox.Text = d.CaptureHotkey;
+                _pinBox.Text = d.PinHotkey;
+                _scrollBox.Text = d.ScrollHotkey;
+                _colorBox.Text = d.ColorHotkey;
+                _rulerBox.Text = d.RulerHotkey;
+                _magnifierBox.Text = d.MagnifierHotkey;
+                _passThroughBox.Text = d.PassThroughHotkey;
+                _editorCopyBox.Text = d.EditorCopyHotkey;
+                _editorSaveBox.Text = d.EditorSaveHotkey;
+                _editorPinBox.Text = d.EditorPinHotkey;
+                _editorCopyFileBox.Text = d.EditorCopyFileHotkey;
+                _editorUndoBox.Text = d.EditorUndoHotkey;
+                _editorRedoBox.Text = d.EditorRedoHotkey;
+                _editorEyedropperBox.Text = d.EditorEyedropperHotkey;
+                _feedback.Text = "已恢复默认快捷键，保存后生效";
+            };
+            t.Controls.Add(reset, 0, 8);
+            t.SetColumnSpan(reset, 3);
         }
 
         private void BuildMountPage()
@@ -276,8 +341,8 @@ namespace SnapPin
             TableLayoutPanel t = NewPage(out page);
 
             int row = 0;
-            AddSection(t, row++, "顶部挂载", true);
-            AddHint(t, row++, "挂载后默认只露一条窄边，鼠标移入展开缩略图；开启鼠标穿透后仍可悬停查看，但点击会落到下层。");
+            AddSection(t, row++, "缩略图", true);
+            AddHint(t, row++, "鼠标移到屏幕顶部的窄边即可展开预览。开启穿透后仍能悬停查看。");
 
             AppSettings cfg = AppSettings.Current;
 
@@ -293,6 +358,7 @@ namespace SnapPin
             _mountMaxHeight.Value = Math.Max(120, Math.Min(600, cfg.MountMaxHeight));
             AddNumberRow(t, row++, "展开最大高度", _mountMaxHeight, "px");
 
+            AddSection(t, row++, "悬停与排列", false);
             _mountExpandDelay.Minimum = 0;
             _mountExpandDelay.Maximum = 800;
             _mountExpandDelay.Increment = 20;
@@ -324,7 +390,7 @@ namespace SnapPin
             TableLayoutPanel t = NewPage(out page);
 
             int row = 0;
-            AddSection(t, row++, "贴图", true);
+            AddSection(t, row++, "默认外观", true);
 
             Label opacityLabel = new Label();
             opacityLabel.Text = "初始透明度 %";
@@ -348,7 +414,25 @@ namespace SnapPin
             _pinTopMost.Margin = new Padding(0, 2, 0, 2);
             AddCheckRow(t, row++, _pinTopMost);
 
-            AddHint(t, row++, "滚轮缩放、Ctrl+滚轮调透明度、双击关闭等操作在贴图上直接使用，不需要额外设置。");
+            AddSection(t, row++, "预览", false);
+            var preview = new Panel { Size = new Size(370, 116), Margin = new Padding(0, 2, 0, 14), BackColor = UiTheme.Surface };
+            preview.Paint += (sender, e) =>
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                UiTheme.Fill(g, new Rectangle(24, 18, 156, 74), 8, UiTheme.Line);
+                UiTheme.Fill(g, new Rectangle(40, 33, 78, 7), 3, Muted);
+                UiTheme.Fill(g, new Rectangle(40, 52, 122, 5), 2, Color.White);
+                UiTheme.Fill(g, new Rectangle(40, 65, 101, 5), 2, Color.White);
+                int a = (int)(_opacity.Value * 255 / 100);
+                UiTheme.Fill(g, new Rectangle(110, 28, 150, 72), 8, Color.FromArgb(a, Accent));
+                TextRenderer.DrawText(g, _opacity.Value + "%", _section, new Point(286, 48), UiTheme.Ink);
+            };
+            _opacity.ValueChanged += delegate { preview.Invalidate(); };
+            t.Controls.Add(preview, 0, row);
+            t.SetColumnSpan(preview, 3);
+            row++;
+            AddHint(t, row++, "滚轮缩放图片，Ctrl + 滚轮调整透明度，双击关闭贴图。");
         }
 
         private void BuildAboutPage()
@@ -357,7 +441,7 @@ namespace SnapPin
             TableLayoutPanel t = NewPage(out page);
 
             int row = 0;
-            AddSection(t, row++, "SnapPin", true);
+
 
             PictureBox icon = new PictureBox();
             icon.SizeMode = PictureBoxSizeMode.Zoom;
@@ -386,6 +470,7 @@ namespace SnapPin
             catch
             {
             }
+            icon.Disposed += delegate { icon.Image?.Dispose(); };
             t.Controls.Add(icon, 0, row);
             t.SetColumnSpan(icon, 1);
 
@@ -464,27 +549,27 @@ namespace SnapPin
         {
             Label section = new Label();
             section.Text = text;
-            section.Font = new Font(Font, FontStyle.Bold);
+            section.Font = _section;
             section.AutoSize = true;
-            section.ForeColor = Color.FromArgb(38, 40, 46);
-            section.Margin = new Padding(0, first ? 0 : 16, 0, 6);
+            section.ForeColor = UiTheme.Ink;
+            section.Margin = new Padding(0, first ? 6 : 20, 0, 10);
             table.Controls.Add(section, 0, row);
             table.SetColumnSpan(section, 3);
         }
 
-        private void AddHint(TableLayoutPanel table, int row, string text)
+        private static void AddHint(TableLayoutPanel table, int row, string text)
         {
             Label tip = new Label();
             tip.Text = text;
             tip.AutoSize = true;
             tip.ForeColor = Muted;
-            tip.MaximumSize = new Size(620, 0);
+            tip.MaximumSize = new Size(536, 0);
             tip.Margin = new Padding(0, 2, 0, 8);
             table.Controls.Add(tip, 0, row);
             table.SetColumnSpan(tip, 3);
         }
 
-        private void AddNumberRow(TableLayoutPanel table, int row, string text, NumericUpDown box, string suffix)
+        private static void AddNumberRow(TableLayoutPanel table, int row, string text, NumericUpDown box, string suffix)
         {
             Label label = new Label();
             label.Text = text;
@@ -514,7 +599,7 @@ namespace SnapPin
             table.SetColumnSpan(wrap, 2);
         }
 
-        private void AddCheckRow(TableLayoutPanel table, int row, params CheckBox[] boxes)
+        private static void AddCheckRow(TableLayoutPanel table, int row, params CheckBox[] boxes)
         {
             FlowLayoutPanel wrap = new FlowLayoutPanel();
             wrap.AutoSize = true;
@@ -526,25 +611,47 @@ namespace SnapPin
             table.SetColumnSpan(wrap, 3);
         }
 
-        private void AddHotkeyRow(TableLayoutPanel table, int row, string text, TextBox box, string value)
+        private void AddHotkeyRow(TableLayoutPanel table, int row, string text, TextBox box, string value, int column = 0)
         {
             Label label = new Label();
             label.Text = text;
             label.AutoSize = true;
             label.Anchor = AnchorStyles.Left;
-            label.Margin = new Padding(0, 5, 10, 0);
-            table.Controls.Add(label, 0, row);
+            label.Margin = new Padding(0, 0, 4, 0);
+            table.Controls.Add(label, column, row);
 
             SetupHotkeyBox(box, value);
-            box.Width = 300;
-            box.Anchor = AnchorStyles.Left;
-            table.Controls.Add(box, 1, row);
+            box.Width = 125;
+            box.AccessibleName = text;
+            box.BorderStyle = BorderStyle.None;
+            box.BackColor = UiTheme.Surface;
+            box.ForeColor = UiTheme.Ink;
+            box.Font = _keyFont;
+            box.TextAlign = HorizontalAlignment.Center;
+            box.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            var frame = new Panel
+            {
+                BackColor = UiTheme.Surface, Height = 32, Width = 132, Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                Margin = Padding.Empty, Padding = new Padding(6, 6, 6, 0), TabStop = false
+            };
+            box.Dock = DockStyle.Top;
+            frame.Controls.Add(box);
+            frame.MouseDown += delegate { box.Focus(); };
+            frame.Paint += (sender, e) =>
+            {
+                using (var p = new Pen(box.Focused ? Accent : UiTheme.Line))
+                    e.Graphics.DrawRectangle(p, 0, 0, frame.Width - 1, frame.Height - 1);
+            };
+            box.Enter += delegate { frame.BackColor = UiTheme.Selected; frame.Invalidate(); };
+            box.Leave += delegate { frame.BackColor = UiTheme.Surface; frame.Invalidate(); };
+            table.Controls.Add(frame, column + 1, row);
 
             Button clear = new Button();
             clear.Text = "×";
+            clear.AccessibleName = "清除" + text;
             clear.Size = new Size(24, 24);
             clear.Anchor = AnchorStyles.Left;
-            clear.Margin = new Padding(6, 1, 0, 1);
+            clear.Margin = new Padding(4, 9, 0, 9);
             clear.FlatStyle = FlatStyle.Flat;
             clear.FlatAppearance.BorderSize = 0;
             clear.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 235, 235);
@@ -557,7 +664,7 @@ namespace SnapPin
                 box.Text = "";
                 box.Focus();
             };
-            table.Controls.Add(clear, 2, row);
+            table.Controls.Add(clear, column + 2, row);
         }
 
         private void AddDirRow(TableLayoutPanel table, int row)
@@ -569,13 +676,14 @@ namespace SnapPin
             label.Margin = new Padding(0, 8, 10, 0);
             table.Controls.Add(label, 0, row);
 
-            _dirBox.Width = 400;
+            _dirBox.Width = 325;
+            _dirBox.BorderStyle = BorderStyle.FixedSingle;
             _dirBox.Margin = new Padding(0, 4, 6, 4);
             _dirBox.Text = AppSettings.Current.SaveDir;
 
-            Button browse = new Button();
+            Button browse = new ActionButton();
             browse.Text = "浏览…";
-            browse.Size = new Size(66, 26);
+            browse.Size = new Size(75, 30);
             browse.Margin = new Padding(0, 3, 0, 3);
             browse.Click += delegate
             {
@@ -605,8 +713,27 @@ namespace SnapPin
             box.ShortcutsEnabled = false;
             box.TextAlign = HorizontalAlignment.Left;
             box.KeyDown += HotkeyBoxKeyDown;
-            box.Enter += delegate { box.BackColor = Color.FromArgb(232, 242, 254); };
-            box.Leave += delegate { box.BackColor = SystemColors.Window; };
+            box.Enter += delegate
+            {
+                box.Tag = box.Text;
+                box.BackColor = UiTheme.Selected;
+                _feedback.Text = "正在录制按键    ·    Backspace 清空";
+            };
+            box.Leave += delegate
+            {
+                box.BackColor = UiTheme.Surface;
+                _feedback.Text = "Ctrl + S   保存     ·     Esc   取消";
+                if (box.Text.Length > 0 && HotkeyDef.Parse(box.Text).Key == Keys.None)
+                    box.Text = (string)box.Tag;
+            };
+        }
+
+        internal bool TryRecordHotkey(int key, uint modifiers)
+        {
+            if (!(ActiveControl is TextBox box) || !box.ReadOnly || !box.Focused || key == 0) return false;
+            box.Text = HotkeyDef.Format((Keys)key, modifiers);
+            box.Tag = box.Text;
+            return true;
         }
 
         private void HotkeyBoxKeyDown(object sender, KeyEventArgs e)
@@ -616,11 +743,13 @@ namespace SnapPin
 
             TextBox box = (TextBox)sender;
             uint mods = ModifiersOf(e.Modifiers);
+            if (HotkeyDef.WinPressed()) mods |= NativeMethods.MOD_WIN;
             Keys key = e.KeyCode;
 
             if (key == Keys.Back)
             {
                 box.Text = "";
+                box.Tag = "";
                 return;
             }
 
@@ -632,6 +761,7 @@ namespace SnapPin
             }
 
             box.Text = HotkeyDef.Format(key, mods);
+            box.Tag = box.Text;
         }
 
         private static uint ModifiersOf(Keys mods)
@@ -649,6 +779,7 @@ namespace SnapPin
             if ((mods & NativeMethods.MOD_CONTROL) != 0) s += "Ctrl+";
             if ((mods & NativeMethods.MOD_ALT) != 0) s += "Alt+";
             if ((mods & NativeMethods.MOD_SHIFT) != 0) s += "Shift+";
+            if ((mods & NativeMethods.MOD_WIN) != 0) s += "Win+";
             return s.TrimEnd('+');
         }
 
@@ -667,7 +798,7 @@ namespace SnapPin
                 "复制到剪贴板", "保存到文件", "贴到屏幕", "复制为图片文件", "撤销", "重做", "吸管取色"
             };
 
-            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < texts.Length; i++)
             {
                 if (texts[i].Length == 0) continue;
@@ -675,21 +806,25 @@ namespace SnapPin
                 HotkeyDef def = HotkeyDef.Parse(texts[i]);
                 if (def.Key == Keys.None)
                 {
-                    MessageBox.Show(names[i] + "热键无效，请重新录制，或点 × 清空。", "SnapPin",
+                    SetPage(1);
+                    MessageBox.Show(this, names[i] + "热键无效，请重新录制，或点 × 清空。", "SnapPin",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
                 string signature = HotkeyDef.Format(def.Key, def.Mods);
-                if (!seen.Add(signature))
+                string previous;
+                if (seen.TryGetValue(signature, out previous))
                 {
-                    MessageBox.Show("热键重复了：" + signature + "，请换一个组合。", "SnapPin",
+                    SetPage(1);
+                    MessageBox.Show(this, previous + "和" + names[i] + "都使用了 " + signature + "，请更换其中一项。", "SnapPin",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
+                seen.Add(signature, names[i]);
             }
 
-            AppSettings cfg = AppSettings.Current;
+            AppSettings cfg = AppSettings.Current.Copy();
             cfg.CaptureHotkey = texts[0];
             cfg.PinHotkey = texts[1];
             cfg.ScrollHotkey = texts[2];
@@ -717,11 +852,29 @@ namespace SnapPin
             cfg.AutoStart = _autoStart.Checked;
             cfg.CaptureCursor = _captureCursor.Checked;
             cfg.PinOpacity = (int)_opacity.Value;
-            cfg.Save();
+            if (!cfg.Save())
+            {
+                MessageBox.Show(this, "保存失败，请检查配置文件夹的写入权限后重试。", "SnapPin",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            AppSettings.Current = cfg;
             cfg.ApplyAutoStart();
 
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                _section?.Dispose();
+                _keyFont.Dispose();
+                _tabFont?.Dispose();
+                _activeTabFont?.Dispose();
+            }
         }
     }
 }

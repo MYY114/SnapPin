@@ -74,8 +74,13 @@ namespace SnapPin
 
             try
             {
-                if (_frame != null) _frame.Dispose();
-                _frame = ScreenCapture.Capture(src);
+                if (_frame == null || _frame.Size != src.Size)
+                {
+                    Bitmap next = ScreenCapture.Capture(src);
+                    _frame?.Dispose();
+                    _frame = next;
+                }
+                else ScreenCapture.CopyTo(_frame, src.Location, false);
                 _lastColor = _frame.GetPixel(srcSize / 2, srcSize / 2);
             }
             catch
@@ -116,10 +121,12 @@ namespace SnapPin
                 g.FillRectangle(sw, 8, ViewSize + 7, 28, 20);
 
             g.DrawString(ScreenCapture.ToHex(_lastColor), HexFont, Brushes.White, 42, ViewSize + 6);
-            g.DrawString("R" + _lastColor.R + " G" + _lastColor.G + " B" + _lastColor.B,
-                SmallFont, new SolidBrush(Color.FromArgb(150, 200, 200, 200)), 42, ViewSize + 19);
-            g.DrawString(_zoom + "×" + (_pinned ? " · 已固定" : ""),
-                SmallFont, new SolidBrush(Color.FromArgb(160, 160, 166)), ViewSize - 68, ViewSize + 10);
+            using (var rgb = new SolidBrush(Color.FromArgb(150, 200, 200, 200)))
+                g.DrawString("R" + _lastColor.R + " G" + _lastColor.G + " B" + _lastColor.B,
+                    SmallFont, rgb, 42, ViewSize + 19);
+            using (var zoom = new SolidBrush(Color.FromArgb(160, 160, 166)))
+                g.DrawString(_zoom + "×" + (_pinned ? " · 已固定" : ""),
+                    SmallFont, zoom, ViewSize - 68, ViewSize + 10);
 
             using (Pen border = new Pen(Accent, 1))
                 g.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
@@ -163,6 +170,7 @@ namespace SnapPin
         {
             base.OnMouseDoubleClick(e);
             _pinned = !_pinned;
+            _timer.Enabled = !_pinned;
             if (!_pinned) RefreshFrame();
             Invalidate();
         }

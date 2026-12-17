@@ -15,23 +15,36 @@ namespace SnapPin
             _mutex = new Mutex(true, "SnapPin.SingleInstance.v1", out created);
             if (!created)
             {
-                MessageBox.Show("SnapPin 已经在运行了，请在系统托盘里找它。", "SnapPin",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowError("SnapPin 已经在运行了，请在系统托盘里找它。", true);
                 return;
             }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
             try
             {
-                Application.Run(new MainForm());
+                using (var tray = new TrayHost())
+                {
+                    AppSettings.Current.EnsureAutoStart();
+                    int first = tray.WaitForCommand();
+                    if (first >= 0) RunUi(tray, first);
+                }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("SnapPin 启动失败：" + ex.Message, "SnapPin",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowError("SnapPin 启动失败：" + ex.Message, false);
             }
+        }
+
+        private static void ShowError(string message, bool info)
+        {
+            MessageBox.Show(message, "SnapPin", MessageBoxButtons.OK,
+                info ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+        }
+
+        private static void RunUi(TrayHost tray, int first)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var form = new MainForm(tray, first)) Application.Run(form);
         }
     }
 }

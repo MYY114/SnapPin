@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>截图标注图标工具条：浅灰底、蓝色细边、单排图标、无文字。</summary>
+    /// <summary>截图和长图共用的操作条。布局、绘制和命中检测共用同一套按钮坐标。</summary>
     internal sealed class EditorToolbar : Control
     {
         public const int IconCursor = 0; // 光标工具：选择/移动图层，拖动选区内部可整体移动选区
@@ -24,35 +24,30 @@ namespace SnapPin
         public const int IconSave = 13;
         public const int IconCopy = 14;
 
-        // 15 个 33px 槽位、总高 34、无左右留白。
-        private const int Slot = 33;
-        private const int Pad = 0;
-        private const int Count = 15;
-        private const int ButtonHeight = 32;
-        private const int IconSize = 18;
+        private const int Slot = 34, Pad = 6, Count = 15, Gap = 8;
+        private const int ButtonHeight = 32, IconSize = 18;
+        private const int CopyExtra = 34;
+        private static readonly Color BarBack = Color.White;
+        private static readonly Color BorderColor = Color.FromArgb(180, 193, 213);
+        private static readonly Color IconColor = UiTheme.Ink;
+        private static readonly Color DisabledColor = Color.FromArgb(177, 187, 203);
+        private static readonly Color HoverBack = UiTheme.Surface;
+        private static readonly Color PressedBack = UiTheme.Selected;
+        private static readonly Color SeparatorColor = UiTheme.Line;
 
-        private static readonly Color BarBack = Color.FromArgb(242, 242, 242);
-        private static readonly Color BorderColor = Color.FromArgb(32, 128, 240);
-        private static readonly Color IconColor = Color.FromArgb(43, 45, 49);
-        private static readonly Color DisabledColor = Color.FromArgb(136, 138, 142);
-        private static readonly Color HoverBack = Color.FromArgb(230, 232, 235);
-        private static readonly Color PressedBack = Color.FromArgb(214, 218, 223);
-        private static readonly Color SeparatorColor = Color.FromArgb(158, 160, 164);
-
+        private readonly Font _copyFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
+        public bool LongImage { get; set; }
         private readonly ToolTip _tip = new ToolTip();
         private int _hover = -1;
         private int _pressed = -1;
-        private bool _dotHover;
         private bool _attachedBottom;
         private string _tipText = "";
 
         public event Action<int> CommandClicked;
         public event Action<int> CommandRightClicked;
-        public event Action ColorMarkClicked;
         public event Action<int> WheelStep;
 
         private EditorTool _activeTool;
-        private Color _ink = Color.FromArgb(0xE5, 0x39, 0x35);
         private bool _canUndo;
         private bool _canRedo;
         private bool _cursorActive;
@@ -62,7 +57,8 @@ namespace SnapPin
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                      ControlStyles.Selectable, true);
-            TabStop = true;
+            TabStop = false;
+            AccessibleName = "截图编辑工具条";
             BackColor = BarBack;
             Size = new Size(PreferredWidth, BarHeight);
             _tip.InitialDelay = 350;
@@ -73,42 +69,36 @@ namespace SnapPin
 
         public static int PreferredWidth
         {
-            get { return Pad * 2 + Slot * Count; }
+            get { return Pad * 2 + Slot * Count + Gap * 3 + CopyExtra; }
         }
 
         public static int BarHeight
         {
-            get { return 34; }
+            get { return 44; }
         }
 
         public EditorTool ActiveTool
         {
             get { return _activeTool; }
-            set { _activeTool = value; Invalidate(); }
+            set { if (_activeTool != value) { _activeTool = value; Invalidate(); } }
         }
 
         public bool CursorActive
         {
             get { return _cursorActive; }
-            set { _cursorActive = value; Invalidate(); }
-        }
-
-        public Color Ink
-        {
-            get { return _ink; }
-            set { _ink = value; Invalidate(); }
+            set { if (_cursorActive != value) { _cursorActive = value; Invalidate(); } }
         }
 
         public bool CanUndo
         {
             get { return _canUndo; }
-            set { _canUndo = value; Invalidate(); }
+            set { if (_canUndo != value) { _canUndo = value; Invalidate(); } }
         }
 
         public bool CanRedo
         {
             get { return _canRedo; }
-            set { _canRedo = value; Invalidate(); }
+            set { if (_canRedo != value) { _canRedo = value; Invalidate(); } }
         }
 
         /// <summary>与二级选项条拼成同一个圆角容器时，底部不再画独立边框。</summary>
@@ -164,19 +154,20 @@ namespace SnapPin
 
         private void UpdateRegion()
         {
-            using (GraphicsPath path = RoundedRectPath(
-                new RectangleF(0, 0, Width, Height), 3f, true, !_attachedBottom))
+            using (GraphicsPath path = UiTheme.ToolbarPath(
+                new RectangleF(0, 0, Width, Height), 9f, true, !_attachedBottom))
                 Region = new Region(path);
         }
 
         private static int XFor(int index)
         {
-            return Pad + index * Slot;
+            return Pad + index * Slot + (index >= IconShape ? Gap : 0)
+                + (index >= IconMount ? Gap : 0) + (index >= IconClose ? Gap : 0);
         }
 
         private Rectangle ButtonRect(int index)
         {
-            return new Rectangle(XFor(index), (Height - ButtonHeight) / 2, Slot, ButtonHeight);
+            return new Rectangle(XFor(index), (Height - ButtonHeight) / 2, index == IconCopy ? Slot + CopyExtra : Slot, ButtonHeight);
         }
 
         private Rectangle IconBox(int index)
@@ -185,26 +176,6 @@ namespace SnapPin
             return new Rectangle(b.X + (Slot - IconSize) / 2,
                                  b.Y + (ButtonHeight - IconSize) / 2,
                                  IconSize, IconSize);
-        }
-
-        private Rectangle DotRect
-        {
-            get
-            {
-                Rectangle b = ButtonRect(IconArrow);
-                return new Rectangle(b.X + 24, 1, 6, 6);
-            }
-        }
-
-        private static bool HasMenu(int index)
-        {
-            return index == IconShape || index == IconArrow;
-        }
-
-        private Rectangle MenuRect(int index)
-        {
-            Rectangle b = ButtonRect(index);
-            return new Rectangle(b.Right - 12, b.Bottom - 12, 12, 12);
         }
 
         /// <summary>二级菜单的屏幕锚点：该图标按钮的左下角，菜单向下展开。</summary>
@@ -219,17 +190,20 @@ namespace SnapPin
             return string.IsNullOrEmpty(key) ? "未设置" : key;
         }
 
-        private static string TipFor(int index)
+        private string TipFor(int index)
         {
+            if (LongImage && index == IconCursor) return "拖动画布  ·  也可按住空格拖动";
+            if (LongImage && index == IconCopy)
+                return "复制  " + Hk(AppSettings.Current.EditorCopyHotkey) + "（右键复制为文件）";
             switch (index)
             {
                 case IconCursor: return "光标：点选 / 拖动图层内容（再次点击关闭）";
-                case IconShape: return "形状：矩形 / 椭圆 / 圆角矩形 / 直线 / 序号（点击展开菜单）";
+                case IconShape: return "形状  ·  再次点击收起，右键选类型";
                 case IconArrow: return "箭头：单向 / 双向 / 反向 / 曲线（单击两次或按住拖动生成）";
                 case IconPen: return "画笔";
-                case IconMarker: return "高亮记号笔";
+                case IconMarker: return "高亮记号笔  ·  可调不透明度，右键调色";
                 case IconMosaic: return "马赛克";
-                case IconText: return "文字（点击后直接在画面上输入；底色在颜色圆点里设置）";
+                case IconText: return "文字  ·  点击画面输入，滚轮调字号";
                 case IconEraser: return "橡皮擦";
                 case IconMount: return "顶部挂载：悬停展开缩略图，可拖出为图片文件";
                 case IconUndo: return "撤销  " + Hk(AppSettings.Current.EditorUndoHotkey);
@@ -258,11 +232,11 @@ namespace SnapPin
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
             RectangleF chrome = new RectangleF(0, 0, Width - 1, Height - 1);
-            using (GraphicsPath fillPath = RoundedRectPath(chrome, 3f, true, !_attachedBottom))
+            using (GraphicsPath fillPath = UiTheme.ToolbarPath(chrome, 9f, true, !_attachedBottom))
             using (SolidBrush fill = new SolidBrush(BarBack))
                 g.FillPath(fill, fillPath);
 
-            using (GraphicsPath borderPath = BorderPath(chrome, 3f, true, !_attachedBottom))
+            using (GraphicsPath borderPath = UiTheme.ToolbarPath(chrome, 9f, true, !_attachedBottom, true))
             using (Pen border = new Pen(BorderColor, 1f))
                 g.DrawPath(border, borderPath);
 
@@ -270,69 +244,48 @@ namespace SnapPin
             for (int i = 0; i < Count; i++)
             {
                 Rectangle r = ButtonRect(i);
+                bool enabled = Available(i);
                 bool active = i == activeIndex;
-                if (active)
+                bool hover = i == _hover && enabled;
+                bool pressed = i == _pressed;
+                Color color = !enabled ? DisabledColor : active ? UiTheme.Accent : IconColor;
+                Color bg = active ? UiTheme.Selected : pressed ? PressedBack : hover ? HoverBack : Color.Empty;
+                if (i == IconClose && hover)
                 {
-                    using (GraphicsPath p = RoundedPath(new RectangleF(r.X + 1, r.Y + 2, r.Width - 2, r.Height - 4), 4f))
-                    using (SolidBrush br = new SolidBrush(_pressed == i ? Color.FromArgb(21, 101, 192) : BorderColor))
-                        g.FillPath(br, p);
+                    color = UiTheme.Danger;
+                    bg = Color.FromArgb(255, 236, 238);
                 }
-                else if (i == _pressed)
+                if (i == IconCopy)
                 {
-                    using (GraphicsPath p = RoundedPath(new RectangleF(r.X + 1, r.Y + 2, r.Width - 2, r.Height - 4), 4f))
-                    using (SolidBrush br = new SolidBrush(PressedBack))
-                        g.FillPath(br, p);
+                    color = Color.White;
+                    bg = pressed ? Color.FromArgb(22, 62, 165) : hover ? Color.FromArgb(25, 75, 199) : UiTheme.Accent;
                 }
-                else if (i == _hover)
-                {
-                    using (GraphicsPath p = RoundedPath(new RectangleF(r.X + 1, r.Y + 2, r.Width - 2, r.Height - 4), 4f))
-                    using (SolidBrush br = new SolidBrush(HoverBack))
-                        g.FillPath(br, p);
-                }
-
-                Color c = active ? Color.White : IconColor;
-                if (!active && ((i == IconUndo && !_canUndo) || (i == IconRedo && !_canRedo)))
-                    c = DisabledColor;
-                DrawIcon(g, i, IconBox(i), c);
-            }
-
-            // 两个分组竖线：绘图工具与历史/窗口操作之间
-            using (Pen sep = new Pen(SeparatorColor, 1f))
-            {
-                int x1 = Pad + 9 * Slot;
-                int x2 = Pad + 12 * Slot;
-                g.DrawLine(sep, x1, 8, x1, Height - 9);
-                g.DrawLine(sep, x2, 8, x2, Height - 9);
-            }
-
-            Rectangle dot = DotRect;
-            using (SolidBrush br = new SolidBrush(_ink))
-                g.FillEllipse(br, dot);
-            if (_dotHover)
-            {
-                using (Pen p = new Pen(Color.FromArgb(60, 0, 0, 0), 1f))
-                    g.DrawEllipse(p, dot);
+                if (!bg.IsEmpty)
+                    UiTheme.Fill(g, Rectangle.Inflate(r, -1, -1), 6, bg);
+                DrawIcon(g, i, IconBox(i), color);
+                if (i == IconCopy)
+                    TextRenderer.DrawText(g, "复制", _copyFont, new Rectangle(r.X + 26, r.Y, 38, r.Height),
+                        Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                if (i == IconShape || i == IconMount || i == IconClose)
+                    using (var sep = new Pen(SeparatorColor))
+                        g.DrawLine(sep, r.Left - Gap / 2, 12, r.Left - Gap / 2, Height - 12);
             }
         }
 
-        protected override void OnMouseEnter(EventArgs e)
+        private bool Available(int index)
         {
-            base.OnMouseEnter(e);
-            if (!Focused) Focus();
+            return (index != IconUndo || _canUndo) && (index != IconRedo || _canRedo);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            base.OnMouseMove(e);            bool dot = DotRect.Contains(e.Location);
-            int hit = dot ? -1 : HitButton(e.Location);
+            base.OnMouseMove(e);
+            int hit = HitButton(e.Location);
 
-            if (hit != _hover || dot != _dotHover)
+            if (hit != _hover)
             {
                 _hover = hit;
-                _dotHover = dot;
-                string text = dot
-                    ? "标注颜色 / 线宽 / 虚线 / 文字底色"
-                    : (hit >= 0 ? TipFor(hit) : "");
+                string text = hit >= 0 ? TipFor(hit) : "";
                 if (text != _tipText)
                 {
                     _tipText = text;
@@ -341,14 +294,13 @@ namespace SnapPin
                 Invalidate();
             }
 
-            Cursor = (hit >= 0 || dot) ? Cursors.Hand : Cursors.Default;
+            Cursor = hit >= 0 && Available(hit) ? Cursors.Hand : Cursors.Default;
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             _hover = -1;
-            _dotHover = false;
             _pressed = -1;
             _tipText = "";
             _tip.SetToolTip(this, "");
@@ -360,25 +312,17 @@ namespace SnapPin
         {
             base.OnMouseDown(e);
             Focus();
-            bool dot = DotRect.Contains(e.Location);
-            int hit = dot ? -1 : HitButton(e.Location);
+            int hit = HitButton(e.Location);
 
             if (e.Button == MouseButtons.Right)
             {
-                if (dot) { if (ColorMarkClicked != null) ColorMarkClicked(); }
-                else if (hit >= 0) { if (CommandRightClicked != null) CommandRightClicked(hit); }
+                if (hit >= 0) CommandRightClicked?.Invoke(hit);
                 return;
             }
 
             if (e.Button != MouseButtons.Left) return;
 
-            if (dot)
-            {
-                if (ColorMarkClicked != null) ColorMarkClicked();
-                return;
-            }
-
-            if (hit >= 0)
+            if (hit >= 0 && Available(hit))
             {
                 _pressed = hit;
                 Capture = true;
@@ -413,6 +357,7 @@ namespace SnapPin
         {
             if (disposing)
             {
+                _copyFont.Dispose();
                 _tip.Dispose();
             }
             base.Dispose(disposing);
@@ -449,33 +394,15 @@ namespace SnapPin
             }
         }
 
-        private static void DrawMenuCue(Graphics g, Rectangle button, Color iconColor)
-        {
-            // 右下角的小三角表示这个图标是“有二级菜单”的，左键点这里展开。
-            PointF[] tri =
-            {
-                new PointF(button.Right - 8, button.Bottom - 7),
-                new PointF(button.Right - 3, button.Bottom - 7),
-                new PointF(button.Right - 5.5f, button.Bottom - 3.5f)
-            };
-            using (SolidBrush br = new SolidBrush(Color.FromArgb(170, iconColor)))
-                g.FillPolygon(br, tri);
-        }
-
         private static void DrawCursorIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // 经典斜向鼠标指针箭头：实心三角头 + 右下短尾。
-            using (SolidBrush br = new SolidBrush(c))
-            {
-                g.FillPolygon(br, new PointF[]
-                {
-                    new PointF(x + 2, y + 2),        // 顶点
-                    new PointF(x + 13.5f, y + 4.5f),  // 右肩（上边终点）
-                    new PointF(x + 16, y + 13.5f),    // 底边右折点
-                    new PointF(x + 14.2f, y + 15.2f), // 尾巴尖
-                    new PointF(x + 6.5f, y + 16)      // 左底角
+            using (var brush = new SolidBrush(c))
+                g.FillPolygon(brush, new[] {
+                    new PointF(x + 2, y + 1), new PointF(x + 17, y + 8),
+                    new PointF(x + 11, y + 9.5f), new PointF(x + 16, y + 15),
+                    new PointF(x + 13.5f, y + 17), new PointF(x + 8.5f, y + 11),
+                    new PointF(x + 6, y + 16)
                 });
-            }
         }
 
         private static void DrawShapeIcon(Graphics g, Pen p, float x, float y)
@@ -488,18 +415,8 @@ namespace SnapPin
 
         private static void DrawArrowIcon(Graphics g, Pen p, float x, float y, Color c)
         {
-            // 箭头带一个小折角，不是一条笔直斜线。
-            g.DrawLine(p, x + 2, y + 16, x + 6, y + 10);
-            g.DrawLine(p, x + 6, y + 10, x + 10, y + 14);
-            g.DrawLine(p, x + 10, y + 14, x + 16, y + 3);
-
-            using (SolidBrush br = new SolidBrush(c))
-                g.FillPolygon(br, new PointF[]
-                {
-                    new PointF(x + 18, y + 1),
-                    new PointF(x + 11, y + 4),
-                    new PointF(x + 15, y + 8)
-                });
+            g.DrawLine(p, x + 2, y + 16, x + 15, y + 3);
+            g.DrawLines(p, new[] { new PointF(x + 6, y + 3), new PointF(x + 15, y + 3), new PointF(x + 15, y + 12) });
         }
 
         private static void DrawPenIcon(Graphics g, Pen p, float x, float y, Color c)
@@ -712,66 +629,9 @@ namespace SnapPin
 
         private static void DrawCopyIcon(Graphics g, Pen p, float x, float y)
         {
-            g.DrawRectangle(p, x + 2, y + 2, 11, 12);
-            g.DrawRectangle(p, x + 6, y + 5, 11, 12);
-        }
-
-        private static GraphicsPath RoundedRectPath(RectangleF r, float radius, bool roundTop, bool roundBottom)
-        {
-            GraphicsPath path = new GraphicsPath();
-            if (r.Width < 1f || r.Height < 1f)
-            {
-                path.AddRectangle(r);
-                return path;
-            }
-
-            float d = Math.Min(Math.Max(1f, radius * 2f), Math.Min(r.Width, r.Height));
-            float tl = roundTop ? d : 0f;
-            float tr = roundTop ? d : 0f;
-            float br = roundBottom ? d : 0f;
-            float bl = roundBottom ? d : 0f;
-
-            path.StartFigure();
-            if (tl > 0f) path.AddArc(r.X, r.Y, d, d, 180, 90);
-            else path.AddLine(r.X, r.Y, r.X, r.Y);
-            path.AddLine(r.X + tl, r.Y, r.Right - tr, r.Y);
-            if (tr > 0f) path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            path.AddLine(r.Right, r.Y + tr, r.Right, r.Bottom - br);
-            if (br > 0f) path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            path.AddLine(r.Right - br, r.Bottom, r.X + bl, r.Bottom);
-            if (bl > 0f) path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            path.AddLine(r.X, r.Bottom - bl, r.X, r.Y + tl);
-            path.CloseFigure();
-            return path;
-        }
-
-        private static GraphicsPath BorderPath(RectangleF r, float radius, bool roundTop, bool roundBottom)
-        {
-            if (roundTop == roundBottom)
-                return RoundedRectPath(r, radius, roundTop, roundBottom);
-
-            float d = Math.Min(Math.Max(1f, radius * 2f), Math.Min(r.Width, r.Height));
-            GraphicsPath path = new GraphicsPath();
-            path.StartFigure();
-
-            if (!roundTop && roundBottom)
-            {
-                path.AddLine(r.X, r.Y, r.X, r.Bottom - d);
-                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-                path.AddLine(r.X + d, r.Bottom, r.Right - d, r.Bottom);
-                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-                path.AddLine(r.Right, r.Bottom - d, r.Right, r.Y);
-            }
-            else
-            {
-                path.AddLine(r.X, r.Bottom, r.X, r.Y + d);
-                path.AddArc(r.X, r.Y, d, d, 180, 90);
-                path.AddLine(r.X + d, r.Y, r.Right - d, r.Y);
-                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-                path.AddLine(r.Right, r.Y + d, r.Right, r.Bottom);
-            }
-
-            return path;
+            g.DrawLines(p, new[] { new PointF(x + 3, y + 12), new PointF(x + 1, y + 12),
+                new PointF(x + 1, y + 1), new PointF(x + 12, y + 1), new PointF(x + 12, y + 3) });
+            using (var path = RoundedPath(new RectangleF(x + 5, y + 5, 11, 12), 2)) g.DrawPath(p, path);
         }
 
         private static GraphicsPath RoundedPath(RectangleF r, float radius)

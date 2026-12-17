@@ -5,7 +5,6 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Windows.Forms;
-using Microsoft.VisualBasic;
 
 namespace SnapPin
 {
@@ -65,14 +64,14 @@ namespace SnapPin
         private bool _fitMode = true;
 
         private readonly DoubleBufferedPanel _canvas = new DoubleBufferedPanel();
+        private readonly Panel _tools = new Panel { Dock = DockStyle.Top, BackColor = UiTheme.Surface };
         private EditorToolbar _bar;
         private EditorOptionsBar _options;
         private Label _status;
         private Label _zoomLabel;
-        private Button _regionButton;
+        private ActionButton _regionButton;
 
-        private readonly List<Bitmap> _undo = new List<Bitmap>();
-        private readonly List<Bitmap> _redo = new List<Bitmap>();
+        private readonly PixelHistory<object> _history = new PixelHistory<object>();
 
         private EditorTool _tool = EditorTool.Rect;
         private EditorTool _shapeTool = EditorTool.Rect;
@@ -88,7 +87,15 @@ namespace SnapPin
         private bool _textFill;
         private bool _textOutline;
         private bool _markerBrushMode;
+        private GraphicsPath _markerPath;
+        private bool _pickingInk;
         private bool _penLineMode;
+        private Point? _lineAnchor;
+        private Point _linePointer;
+        private Point? _linePress;
+        private bool LineTool => (_tool == EditorTool.Pen && _penLineMode) ||
+                                 (_tool == EditorTool.Highlight && !_markerBrushMode);
+        private const string NavigationHint = "Ctrl + 滚轮缩放   ·   空格拖动   ·   Alt + 拖框放大";
         private bool _eraserBoxMode;
         private int _numberNext = 1;
 
@@ -116,7 +123,7 @@ namespace SnapPin
             _original = image;
             _bmp = image;
 
-            Text = "SnapPin 长截图";
+            Text = "SnapPin   ·   长截图     " + image.Width + " × " + image.Height + " px";
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = PageBack;
             ClientSize = new Size(1180, 760);
@@ -131,6 +138,8 @@ namespace SnapPin
         {
             BuildCanvas();
             BuildStatusBar();
+            Controls.Add(_tools);
+            _canvas.BringToFront();
             BuildToolbar();
             PositionChrome();
             ShowOptionsForTool();
@@ -156,49 +165,49 @@ namespace SnapPin
         {
             Panel bottom = new Panel();
             bottom.Dock = DockStyle.Bottom;
-            bottom.Height = 34;
-            bottom.BackColor = Color.FromArgb(250, 250, 251);
+            bottom.Height = 46;
+            bottom.BackColor = Color.White;
 
             _status = new Label();
             _status.Dock = DockStyle.Fill;
             _status.TextAlign = ContentAlignment.MiddleLeft;
             _status.Padding = new Padding(12, 0, 0, 0);
-            _status.ForeColor = Muted;
+            _status.ForeColor = UiTheme.Muted;
+            _status.AutoEllipsis = true;
             _status.Font = new Font("Microsoft YaHei UI", 8.5f);
-            _status.Text = "Ctrl+滚轮缩放 · 空格拖动画面 · Alt+拖框放大";
+            _status.Text = NavigationHint;
             bottom.Controls.Add(_status);
 
             FlowLayoutPanel zoom = new FlowLayoutPanel();
             zoom.Dock = DockStyle.Right;
-            zoom.Width = 390;
+            zoom.Width = 362;
             zoom.FlowDirection = FlowDirection.LeftToRight;
             zoom.WrapContents = false;
-            zoom.Padding = new Padding(0, 4, 8, 0);
-            zoom.BackColor = Color.Transparent;
+            zoom.Padding = new Padding(0, 8, 8, 0);
+            zoom.BackColor = Color.White;
 
-            _regionButton = MakeZoomButton("框选放大", 72);
+            _regionButton = MakeZoomButton("框选放大", 86);
             _regionButton.Click += delegate
             {
-                _zoomMode = true;
-                _canvas.Cursor = Cursors.Cross;
-                _status.Text = "拖框选择要放大的区域";
+                SetZoomMode(!_zoomMode);
                 _canvas.Focus();
             };
 
-            Button fit = MakeZoomButton("适应", 48);
+            Button fit = MakeZoomButton("适应", 54);
             fit.Click += delegate { FitToWindow(); };
-            Button actual = MakeZoomButton("1:1", 42);
+            Button actual = MakeZoomButton("1:1", 48);
             actual.Click += delegate { SetScale(1.0, null); };
-            Button minus = MakeZoomButton("−", 28);
+            Button minus = MakeZoomButton("−", 32);
             minus.Click += delegate { SetScale(_scale / 1.2, null); };
             _zoomLabel = new Label();
             _zoomLabel.Width = 46;
-            _zoomLabel.Height = 24;
+            _zoomLabel.Height = 30;
+            _zoomLabel.Margin = new Padding(2, 0, 0, 0);
             _zoomLabel.TextAlign = ContentAlignment.MiddleCenter;
             _zoomLabel.ForeColor = Color.FromArgb(60, 64, 70);
             _zoomLabel.Font = new Font("Microsoft YaHei UI", 8.5f);
             _zoomLabel.Text = "100%";
-            Button plus = MakeZoomButton("+", 28);
+            Button plus = MakeZoomButton("+", 32);
             plus.Click += delegate { SetScale(_scale * 1.2, null); };
 
             zoom.Controls.Add(_regionButton);
@@ -209,19 +218,20 @@ namespace SnapPin
             zoom.Controls.Add(plus);
             bottom.Controls.Add(zoom);
 
+            _status.BringToFront();
             Controls.Add(bottom);
         }
 
-        private static Button MakeZoomButton(string text, int width)
+        private static ActionButton MakeZoomButton(string text, int width)
         {
-            Button b = new Button();
+            var b = new ActionButton();
             b.Text = text;
             b.Width = width;
-            b.Height = 24;
+            b.Height = 30;
             b.Margin = new Padding(3, 0, 0, 0);
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderSize = 0;
-            b.BackColor = Color.Transparent;
+            b.BackColor = Color.White;
             b.ForeColor = Color.FromArgb(60, 64, 70);
             b.Font = new Font("Microsoft YaHei UI", 8.5f);
             b.Cursor = Cursors.Hand;
@@ -233,12 +243,11 @@ namespace SnapPin
         {
             _bar = new EditorToolbar();
             _bar.ActiveTool = _tool;
-            _bar.Ink = _ink;
             _bar.CommandClicked += OnToolbarCommand;
             _bar.CommandRightClicked += OnToolbarRightClick;
-            _bar.ColorMarkClicked += ShowColorDialog;
             _bar.WheelStep += AdjustBrush;
-            Controls.Add(_bar);
+            _bar.LongImage = true;
+            _tools.Controls.Add(_bar);
 
             _options = new EditorOptionsBar();
             _options.Visible = false;
@@ -302,13 +311,16 @@ namespace SnapPin
                 _textOutline = outline;
                 UpdateChrome();
             };
+            _options.MarkerOpacity.Changed += delegate { _canvas.Invalidate(); };
             _options.MarkerBrushToggled += delegate(bool brush)
             {
+                CancelLine();
                 _markerBrushMode = brush;
                 UpdateChrome();
             };
             _options.PenLineToggled += delegate(bool line)
             {
+                CancelLine();
                 _penLineMode = line;
                 UpdateChrome();
             };
@@ -318,7 +330,7 @@ namespace SnapPin
                 UpdateChrome();
             };
             _options.WheelStep += AdjustBrush;
-            Controls.Add(_options);
+            _tools.Controls.Add(_options);
         }
 
         private static bool IsShapeTool(EditorTool tool)
@@ -346,12 +358,24 @@ namespace SnapPin
             return EditorOptionsKind.None;
         }
 
+        private void SetZoomMode(bool enabled)
+        {
+            CancelLine();
+            _zoomMode = enabled;
+            _regionButton.BackColor = enabled ? UiTheme.Selected : Color.White;
+            _regionButton.ForeColor = enabled ? UiTheme.Accent : UiTheme.Ink;
+            _canvas.Cursor = enabled || _tool != EditorTool.Mouse ? Cursors.Cross : Cursors.Hand;
+            _status.Text = enabled ? "拖框选择区域  ·  Esc 取消放大" : NavigationHint;
+        }
+
         private void SetTool(EditorTool tool)
         {
+            _pickingInk = false;
+            DiscardMarkerPath();
             _tool = tool;
             _drawing = false;
             _eraserSelecting = false;
-            _zoomMode = false;
+            SetZoomMode(false);
             ShowOptionsForTool();
             UpdateChrome();
             _canvas.Cursor = tool == EditorTool.Mouse ? Cursors.Hand : Cursors.Cross;
@@ -401,9 +425,9 @@ namespace SnapPin
             if (_bar != null)
             {
                 _bar.ActiveTool = _tool;
-                _bar.Ink = _ink;
-                _bar.CanUndo = _undo.Count > 0;
-                _bar.CanRedo = _redo.Count > 0;
+                _bar.CursorActive = _tool == EditorTool.Mouse;
+                _bar.CanUndo = _history.CanUndo;
+                _bar.CanRedo = _history.CanRedo;
                 _bar.Invalidate();
             }
             if (_options != null && _options.Visible) SyncOptions();
@@ -414,20 +438,16 @@ namespace SnapPin
         {
             if (_bar == null || _canvas == null) return;
 
-            int totalH = _bar.Height + (_options != null && _options.Visible ? _options.Height : 0);
+            bool expanded = KindForTool(_tool) != EditorOptionsKind.None;
             int x = Math.Max(8, (ClientSize.Width - _bar.Width) / 2);
-            int bottom = _canvas.Bottom - 10;
-            int y = Math.Max(8, bottom - totalH);
-
-            _bar.AttachedBottom = _options != null && _options.Visible;
-            if (_options != null) _options.AttachedTop = _options.Visible;
-
-            _bar.Location = new Point(x, y);
-            if (_options != null && _options.Visible)
-                _options.Location = new Point(x, y + _bar.Height);
-
-            _bar.BringToFront();
-            if (_options != null && _options.Visible) _options.BringToFront();
+            _tools.Height = 20 + _bar.Height + (expanded ? EditorOptionsBar.BarHeight : 0);
+            _bar.AttachedBottom = expanded;
+            _bar.Location = new Point(x, 10);
+            if (_options != null)
+            {
+                _options.AttachedTop = expanded;
+                _options.Location = new Point(x, _bar.Bottom);
+            }
         }
 
         // ───────── 工具条命令 ─────────
@@ -436,26 +456,29 @@ namespace SnapPin
         {
             switch (index)
             {
+                case EditorToolbar.IconCursor:
+                    SetTool(EditorTool.Mouse);
+                    break;
                 case EditorToolbar.IconShape:
-                    ShowShapeMenu();
+                    SetTool(IsShapeTool(_tool) ? EditorTool.Mouse : _shapeTool);
                     break;
                 case EditorToolbar.IconArrow:
-                    ShowArrowMenu();
+                    SetTool(IsArrowTool(_tool) ? EditorTool.Mouse : _arrowTool);
                     break;
                 case EditorToolbar.IconPen:
-                    SetTool(EditorTool.Pen);
+                    SetTool(_tool == EditorTool.Pen ? EditorTool.Mouse : EditorTool.Pen);
                     break;
                 case EditorToolbar.IconMarker:
-                    SetTool(EditorTool.Highlight);
+                    SetTool(_tool == EditorTool.Highlight ? EditorTool.Mouse : EditorTool.Highlight);
                     break;
                 case EditorToolbar.IconMosaic:
-                    SetTool(EditorTool.Mosaic);
+                    SetTool(_tool == EditorTool.Mosaic ? EditorTool.Mouse : EditorTool.Mosaic);
                     break;
                 case EditorToolbar.IconText:
-                    SetTool(EditorTool.Text);
+                    SetTool(_tool == EditorTool.Text ? EditorTool.Mouse : EditorTool.Text);
                     break;
                 case EditorToolbar.IconEraser:
-                    SetTool(EditorTool.Eraser);
+                    SetTool(_tool == EditorTool.Eraser ? EditorTool.Mouse : EditorTool.Eraser);
                     break;
                 case EditorToolbar.IconMount:
                     MountCurrent();
@@ -484,6 +507,9 @@ namespace SnapPin
         private void OnToolbarRightClick(int index)
         {
             if (index == EditorToolbar.IconCopy) CopyAsFile();
+            else if (index == EditorToolbar.IconShape) ShowShapeMenu();
+            else if (index == EditorToolbar.IconArrow) ShowArrowMenu();
+            else if (index == EditorToolbar.IconMarker) ShowColorDialog();
         }
 
         private void ShowShapeMenu()
@@ -579,7 +605,7 @@ namespace SnapPin
         {
             if (_canvas.ClientSize.Width < 20 || _canvas.ClientSize.Height < 20) return;
             double maxW = Math.Max(100, _canvas.ClientSize.Width - 48);
-            double maxH = Math.Max(100, _canvas.ClientSize.Height - 128);
+            double maxH = Math.Max(100, _canvas.ClientSize.Height - 48);
             double fitW = maxW / _bmp.Width;
             double fitH = maxH / _bmp.Height;
 
@@ -644,7 +670,7 @@ namespace SnapPin
         {
             if (imageRect.Width < 4 || imageRect.Height < 4) return;
             double maxW = Math.Max(100, _canvas.ClientSize.Width - 56);
-            double maxH = Math.Max(100, _canvas.ClientSize.Height - 136);
+            double maxH = Math.Max(100, _canvas.ClientSize.Height - 56);
             double scale = Math.Min(maxW / imageRect.Width, maxH / imageRect.Height);
             scale = Math.Max(0.05, Math.Min(8.0, scale));
             _scale = scale;
@@ -659,13 +685,13 @@ namespace SnapPin
         {
             int vw = Math.Max(1, (int)Math.Round(_bmp.Width * _scale));
             int vh = Math.Max(1, (int)Math.Round(_bmp.Height * _scale));
-            _canvas.AutoScrollMinSize = new Size(vw + 2, vh + 130);
+            _canvas.AutoScrollMinSize = new Size(vw + 2, vh + 2);
         }
 
         private void UpdateZoomLabel()
         {
             if (_zoomLabel != null)
-                _zoomLabel.Text = ((int)Math.Round(_scale * 100)).ToString() + "%";
+                _zoomLabel.Text = ((int)Math.Round(_scale * 100)).ToString(System.Globalization.CultureInfo.CurrentCulture) + "%";
         }
 
         private Point Origin()
@@ -717,7 +743,15 @@ namespace SnapPin
 
             g.InterpolationMode = _scale < 1.0 ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(_bmp, dest);
+            // 长图仅提交视口对应的像素，保留按整个目标矩形计算的缩放比例。
+            Rectangle visible = Rectangle.Intersect(dest, e.ClipRectangle);
+            if (visible.Width > 0 && visible.Height > 0)
+            {
+                float kx = _bmp.Width / (float)dest.Width;
+                float ky = _bmp.Height / (float)dest.Height;
+                g.DrawImage(_bmp, visible, (visible.X - dest.X) * kx, (visible.Y - dest.Y) * ky,
+                    visible.Width * kx, visible.Height * ky, GraphicsUnit.Pixel);
+            }
             using (Pen border = new Pen(Color.FromArgb(210, 214, 220)))
                 g.DrawRectangle(border, dest.X, dest.Y, dest.Width - 1, dest.Height - 1);
 
@@ -725,6 +759,28 @@ namespace SnapPin
                 DrawPreview(g, o);
             if (_drawing && IsArrowTool(_tool))
                 DrawPreview(g, o);
+
+            if (_markerPath != null)
+            {
+                var state = g.Save();
+                g.TranslateTransform(o.X, o.Y);
+                g.ScaleTransform((float)_scale, (float)_scale);
+                PaintMarkerPath(g);
+                g.Restore(state);
+            }
+
+            if (_lineAnchor.HasValue && _linePointer != _lineAnchor.Value)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                bool marker = _tool == EditorTool.Highlight;
+                using (var pen = new Pen(marker ? Color.FromArgb(_options.MarkerOpacity.Alpha, _ink) : _ink,
+                    (float)(_scale * (marker ? Math.Max(6, _width * 4) : _width))))
+                {
+                    pen.StartCap = pen.EndCap = LineCap.Round;
+                    ApplyStroke(pen);
+                    g.DrawLine(pen, ToCanvas(_lineAnchor.Value), ToCanvas(_linePointer));
+                }
+            }
 
             if (_eraserSelecting)
             {
@@ -869,12 +925,46 @@ namespace SnapPin
 
             double factor = e.Delta > 0 ? 1.12 : 1.0 / 1.12;
             SetScale(_scale * factor, e.Location);
-            _status.Text = "缩放 " + ((int)Math.Round(_scale * 100)) + "% · Ctrl+滚轮 / 底部滑块可调整";
+            _status.Text = "缩放 " + ((int)Math.Round(_scale * 100)) + "%   ·   Ctrl + 滚轮缩放   ·   空格拖动画面";
+        }
+
+        private void CancelLine()
+        {
+            if (!_lineAnchor.HasValue) return;
+            _lineAnchor = _linePress = null;
+            _canvas.Capture = false;
+            _status.Text = NavigationHint;
+            _canvas.Invalidate();
+        }
+
+        private Point LineEnd(Point location)
+        {
+            Point target = Clamp(ToImage(location));
+            Point a = _lineAnchor.Value;
+            if ((ModifierKeys & Keys.Shift) != 0)
+            {
+                if (Math.Abs(target.X - a.X) > Math.Abs(target.Y - a.Y)) target.Y = a.Y;
+                else target.X = a.X;
+            }
+            return target;
         }
 
         private void CanvasMouseDown(object sender, MouseEventArgs e)
         {
             _canvas.Focus();
+            if (_pickingInk)
+            {
+                Point sample = ToImage(e.Location);
+                if (e.Button == MouseButtons.Left)
+                {
+                    if (!new Rectangle(Point.Empty, _bmp.Size).Contains(sample)) return;
+                    _ink = _bmp.GetPixel(sample.X, sample.Y);
+                    UpdateChrome();
+                }
+                SetPickingInk(false);
+                return;
+            }
+            if (e.Button == MouseButtons.Right) { CancelLine(); return; }
 
             if (e.Button == MouseButtons.Middle || (_spaceDown && e.Button == MouseButtons.Left))
             {
@@ -884,7 +974,7 @@ namespace SnapPin
 
             if (e.Button != MouseButtons.Left) return;
 
-            if (_tool == EditorTool.Mouse)
+            if (_tool == EditorTool.Mouse && !_zoomMode && (ModifierKeys & Keys.Alt) == 0)
             {
                 StartPan(e.Location);
                 return;
@@ -892,6 +982,7 @@ namespace SnapPin
 
             if (_zoomMode || (ModifierKeys & Keys.Alt) == Keys.Alt)
             {
+                CancelLine();
                 _zoomSelecting = true;
                 _zoomStart = Clamp(ToImage(e.Location));
                 _zoomRect = new Rectangle(_zoomStart, Size.Empty);
@@ -903,10 +994,21 @@ namespace SnapPin
 
             Point p = Clamp(ToImage(e.Location));
 
+            if (LineTool)
+            {
+                if (!_lineAnchor.HasValue) _lineAnchor = p;
+                _linePress = e.Location;
+                _linePointer = LineEnd(e.Location);
+                _canvas.Capture = true;
+                _status.Text = "单击连线   ·   Shift 水平或垂直   ·   右键或 Esc 结束";
+                return;
+            }
+
             if (_tool == EditorTool.Text)
             {
-                string text = Interaction.InputBox("输入要标注的文字：", "添加文字", "");
-                if (!string.IsNullOrEmpty(text)) DrawText(p, text);
+                using (var dialog = new TextPromptDialog("添加文字", "输入要标注的文字", ""))
+                    if (dialog.ShowDialog(this) == DialogResult.OK && dialog.RawValue.Length > 0)
+                        DrawText(p, dialog.RawValue);
                 return;
             }
 
@@ -945,7 +1047,12 @@ namespace SnapPin
             _last = p;
 
             if (_tool == EditorTool.Pen) DrawPen(_last, p);
-            else if (_tool == EditorTool.Highlight) DrawHighlight(_last, p);
+            else if (_tool == EditorTool.Highlight)
+            {
+                DiscardMarkerPath();
+                _markerPath = new GraphicsPath();
+                RememberLine(p, p, Math.Max(3, _width * 2));
+            }
             else if (_tool == EditorTool.Mosaic) PixelateAt(p);
 
             _canvas.Invalidate();
@@ -979,6 +1086,13 @@ namespace SnapPin
                 return;
             }
 
+            if (_lineAnchor.HasValue)
+            {
+                _linePointer = LineEnd(e.Location);
+                _canvas.Invalidate();
+                return;
+            }
+
             if (!_drawing) return;
 
             Point q = Clamp(ToImage(e.Location));
@@ -991,8 +1105,7 @@ namespace SnapPin
             }
             else if (_tool == EditorTool.Highlight)
             {
-                DrawHighlight(_last, q);
-                _last = q;
+                ExtendMarkerPath(q);
             }
             else if (_tool == EditorTool.Mosaic)
             {
@@ -1022,10 +1135,8 @@ namespace SnapPin
                 _zoomSelecting = false;
                 _canvas.Capture = false;
                 Rectangle r = _zoomRect;
-                _zoomMode = false;
-                _status.Text = "Ctrl+滚轮缩放 · 空格拖动画面 · Alt+拖框放大";
+                SetZoomMode(false);
                 if (r.Width > 8 && r.Height > 8) ZoomToRect(r);
-                _canvas.Cursor = Cursors.Cross;
                 _canvas.Invalidate();
                 return;
             }
@@ -1039,11 +1150,40 @@ namespace SnapPin
                 return;
             }
 
+            if (_linePress.HasValue && e.Button == MouseButtons.Left)
+            {
+                Point press = _linePress.Value;
+                Point a = _lineAnchor.Value;
+                Point b = LineEnd(e.Location);
+                _linePress = null;
+                _canvas.Capture = false;
+                if (a != b)
+                {
+                    PushUndo();
+                    if (_tool == EditorTool.Pen) DrawPen(a, b);
+                    else DrawHighlight(a, b);
+                    _lineAnchor = _linePointer = b;
+                    UpdateChrome();
+                }
+                if (Math.Abs(e.X - press.X) >= SystemInformation.DragSize.Width / 2 ||
+                    Math.Abs(e.Y - press.Y) >= SystemInformation.DragSize.Height / 2)
+                    CancelLine();
+                return;
+            }
+
             if (e.Button != MouseButtons.Left || !_drawing) return;
 
             _drawing = false;
             Point p = Clamp(ToImage(e.Location));
             _p2 = p;
+            if (_markerPath != null)
+            {
+                ExtendMarkerPath(p);
+                using (var marker = Graphics.FromImage(_bmp)) PaintMarkerPath(marker);
+                DiscardMarkerPath();
+                UpdateChrome();
+                return;
+            }
 
             using (Graphics g = Graphics.FromImage(_bmp))
             {
@@ -1120,6 +1260,7 @@ namespace SnapPin
             r.Intersect(new Rectangle(0, 0, _bmp.Width, _bmp.Height));
             if (r.Width < 2 || r.Height < 2) return;
 
+            _history.Remember(_bmp, r);
             using (Graphics g = Graphics.FromImage(_bmp))
             {
                 g.DrawImage(_original, r, r, GraphicsUnit.Pixel);
@@ -1130,6 +1271,7 @@ namespace SnapPin
         private void EraseAt(Point a, Point b)
         {
             int radius = Math.Max(3, _width * 2);
+            RememberLine(a, b, radius);
             using (Graphics g = Graphics.FromImage(_bmp))
             using (GraphicsPath path = new GraphicsPath())
             {
@@ -1156,8 +1298,16 @@ namespace SnapPin
 
         // ───────── 各工具落笔 ─────────
 
+        private void RememberLine(Point a, Point b, int radius)
+        {
+            Rectangle bounds = RectFromPoints(a, b);
+            bounds.Inflate(radius + 3, radius + 3);
+            _history.Remember(_bmp, bounds);
+        }
+
         private void DrawPen(Point a, Point b)
         {
+            RememberLine(a, b, _width);
             using (Graphics g = Graphics.FromImage(_bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1172,17 +1322,63 @@ namespace SnapPin
             }
         }
 
+        private void SetPickingInk(bool picking)
+        {
+            CancelLine();
+            SetZoomMode(false);
+            _pickingInk = picking;
+            _canvas.Cursor = picking || _tool != EditorTool.Mouse ? Cursors.Cross : Cursors.Hand;
+            _status.Text = picking ? "单击长图为后续标注取色   ·   Esc 取消" : NavigationHint;
+        }
+
+        // 整笔只合成一次。按路径记录预览，不为长图创建等大的覆盖位图。
+        private void ExtendMarkerPath(Point point)
+        {
+            if (_markerPath == null || _last == point) return;
+            RememberLine(_last, point, Math.Max(3, _width * 2));
+            _markerPath.AddLine(_last, point);
+            _last = point;
+        }
+
+        private void PaintMarkerPath(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Color color = Color.FromArgb(_options.MarkerOpacity.Alpha, _ink);
+            float width = Math.Max(6, _width * 4);
+            if (_markerPath.PointCount == 0)
+            {
+                using (var brush = new SolidBrush(color))
+                    g.FillEllipse(brush, _last.X - width / 2, _last.Y - width / 2, width, width);
+                return;
+            }
+            using (var pen = new Pen(color, width))
+            {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                ApplyStroke(pen);
+                g.DrawPath(pen, _markerPath);
+            }
+        }
+
+        private void DiscardMarkerPath()
+        {
+            _markerPath?.Dispose();
+            _markerPath = null;
+        }
+
         private void DrawHighlight(Point a, Point b)
         {
+            RememberLine(a, b, Math.Max(3, _width * 2));
             using (Graphics g = Graphics.FromImage(_bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                Color c = Color.FromArgb(80, _ink.R, _ink.G, _ink.B);
+                Color c = Color.FromArgb(_options.MarkerOpacity.Alpha, _ink);
                 using (Pen p = new Pen(c, Math.Max(6, _width * 4)))
                 {
                     p.LineJoin = LineJoin.Round;
                     p.StartCap = LineCap.Round;
                     p.EndCap = LineCap.Round;
+                    ApplyStroke(p);
                     g.DrawLine(p, a, b);
                 }
             }
@@ -1194,6 +1390,7 @@ namespace SnapPin
             Rectangle area = new Rectangle(p.X - brush / 2, p.Y - brush / 2, brush, brush);
             area.Intersect(new Rectangle(0, 0, _bmp.Width, _bmp.Height));
             if (area.Width < 6 || area.Height < 6) return;
+            _history.Remember(_bmp, area);
 
             int block = 8;
             int smallW = Math.Max(1, area.Width / block);
@@ -1274,7 +1471,7 @@ namespace SnapPin
                 using (Font f = new Font("Microsoft YaHei", r * 0.9f, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (SolidBrush fg = new SolidBrush(Color.White))
                 {
-                    string s = _numberNext.ToString();
+                    string s = _numberNext.ToString(System.Globalization.CultureInfo.CurrentCulture);
                     SizeF sz = g.MeasureString(s, f);
                     g.DrawString(s, f, fg, p.X - sz.Width / 2, p.Y - sz.Height / 2);
                 }
@@ -1287,55 +1484,29 @@ namespace SnapPin
 
         private void PushUndo()
         {
-            _undo.Add((Bitmap)_bmp.Clone());
-            if (_undo.Count > 12)
-            {
-                _undo[0].Dispose();
-                _undo.RemoveAt(0);
-            }
-
-            foreach (Bitmap b in _redo) b.Dispose();
-            _redo.Clear();
+            // 仅在第一次编辑时复制。橡皮擦始终读取未标注的原始长图。
+            if (ReferenceEquals(_bmp, _original)) _bmp = (Bitmap)_original.Clone();
+            if (_tool == EditorTool.Pen || _tool == EditorTool.Highlight ||
+                _tool == EditorTool.Mosaic || _tool == EditorTool.Eraser)
+                _history.BeginLocal(_bmp, null);
+            else
+                _history.Begin(_bmp, null);
             UpdateChrome();
         }
 
         private void Undo()
         {
-            if (_undo.Count == 0) return;
-            Bitmap last = _undo[_undo.Count - 1];
-            _undo.RemoveAt(_undo.Count - 1);
-
-            _redo.Add((Bitmap)_bmp.Clone());
-            if (_redo.Count > 12)
-            {
-                _redo[0].Dispose();
-                _redo.RemoveAt(0);
-            }
-
-            Bitmap old = _bmp;
-            _bmp = last;
-            if (!ReferenceEquals(old, _original)) old.Dispose();
-
+            CancelLine();
+            if (_drawing || _eraserSelecting || !_history.CanUndo) return;
+            _history.Move(_bmp, null, false);
             UpdateChrome();
         }
 
         private void Redo()
         {
-            if (_redo.Count == 0) return;
-            Bitmap next = _redo[_redo.Count - 1];
-            _redo.RemoveAt(_redo.Count - 1);
-
-            _undo.Add((Bitmap)_bmp.Clone());
-            if (_undo.Count > 12)
-            {
-                _undo[0].Dispose();
-                _undo.RemoveAt(0);
-            }
-
-            Bitmap old = _bmp;
-            _bmp = next;
-            if (!ReferenceEquals(old, _original)) old.Dispose();
-
+            CancelLine();
+            if (_drawing || _eraserSelecting || !_history.CanRedo) return;
+            _history.Move(_bmp, null, true);
             UpdateChrome();
         }
 
@@ -1343,7 +1514,7 @@ namespace SnapPin
         {
             try
             {
-                Clipboard.SetImage(new Bitmap(_bmp));
+                Clipboard.SetImage(_bmp);
                 _status.Text = "已复制到剪贴板";
             }
             catch (Exception ex)
@@ -1356,15 +1527,7 @@ namespace SnapPin
         {
             try
             {
-                string dir = Path.Combine(Path.GetTempPath(), "SnapPin");
-                Directory.CreateDirectory(dir);
-                string file = Path.Combine(dir, "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
-                _bmp.Save(file, ImageFormat.Png);
-
-                DataObject data = new DataObject();
-                data.SetData(DataFormats.FileDrop, new string[] { file });
-                data.SetData(DataFormats.Bitmap, true, new Bitmap(_bmp));
-                Clipboard.SetDataObject(data, true);
+                ImageExport.CopyFile(_bmp);
 
                 _status.Text = "已复制为文件";
             }
@@ -1382,7 +1545,7 @@ namespace SnapPin
             using (SaveFileDialog dlg = new SaveFileDialog())
             {
                 dlg.InitialDirectory = dir;
-                dlg.FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                dlg.FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".png";
                 dlg.Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 图片|*.bmp";
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
@@ -1431,6 +1594,7 @@ namespace SnapPin
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_options.EditingValue) return;
 
             if (e.KeyCode == Keys.Space && !e.Control && !e.Alt)
             {
@@ -1466,7 +1630,12 @@ namespace SnapPin
             }
 
             AppSettings cfg = AppSettings.Current;
-            if (HotkeyDef.Matches(cfg.EditorCopyFileHotkey, e.KeyData)) { CopyAsFile(); e.Handled = true; }
+            if (HotkeyDef.Matches(cfg.EditorEyedropperHotkey, e.KeyData))
+            {
+                if (!_drawing && !_eraserSelecting && !_zoomSelecting && !_panning) SetPickingInk(!_pickingInk);
+                e.SuppressKeyPress = true;
+            }
+            else if (HotkeyDef.Matches(cfg.EditorCopyFileHotkey, e.KeyData)) { CopyAsFile(); e.Handled = true; }
             else if (HotkeyDef.Matches(cfg.EditorUndoHotkey, e.KeyData)) { Undo(); e.Handled = true; }
             else if (HotkeyDef.Matches(cfg.EditorRedoHotkey, e.KeyData)) { Redo(); e.Handled = true; }
             else if (HotkeyDef.Matches(cfg.EditorCopyHotkey, e.KeyData)) { CopyToClipboard(); e.Handled = true; }
@@ -1474,12 +1643,13 @@ namespace SnapPin
             else if (HotkeyDef.Matches(cfg.EditorPinHotkey, e.KeyData)) { PinIt(); e.Handled = true; }
             else if (e.KeyCode == Keys.Escape)
             {
-                if (_zoomMode || _zoomSelecting)
+                if (_pickingInk) SetPickingInk(false);
+                else if (_lineAnchor.HasValue) CancelLine();
+                else if (_zoomMode || _zoomSelecting)
                 {
-                    _zoomMode = false;
                     _zoomSelecting = false;
-                    _canvas.Cursor = Cursors.Cross;
-                    _status.Text = "Ctrl+滚轮缩放 · 空格拖动画面 · Alt+拖框放大";
+                    _canvas.Capture = false;
+                    SetZoomMode(false);
                     _canvas.Invalidate();
                 }
                 else Close();
@@ -1500,10 +1670,8 @@ namespace SnapPin
         {
             if (disposing)
             {
-                foreach (Bitmap b in _undo) b.Dispose();
-                _undo.Clear();
-                foreach (Bitmap b in _redo) b.Dispose();
-                _redo.Clear();
+                DiscardMarkerPath();
+                _history.Dispose();
                 if (!ReferenceEquals(_bmp, _original)) _bmp.Dispose();
                 _original.Dispose();
             }

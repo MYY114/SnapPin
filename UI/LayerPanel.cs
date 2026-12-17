@@ -10,6 +10,7 @@ namespace SnapPin
     internal sealed class LayerRowData
     {
         public string Name;
+        public Color Ink;
         public bool Visible = true;
         public bool IsGroup;
         public bool Expanded = true;
@@ -30,7 +31,11 @@ namespace SnapPin
     {
         private const int RowHeight = 28;
         private const int HeaderHeight = 38;
-        private const int FooterHeight = 38;
+        private const int FooterHeight = 42;
+        private static readonly int[] ButtonWidths = { 42, 29, 29, 42, 44 };
+        private static readonly string[] Labels = { "复制", "↑", "↓", "删除", "改名" };
+        private readonly ToolTip _tip = new ToolTip { InitialDelay = 420, ReshowDelay = 100 };
+        private string _hint = "";
         private const int VisibleRows = 7;
 
         private readonly List<LayerRowData> _rows = new List<LayerRowData>();
@@ -69,9 +74,9 @@ namespace SnapPin
                      ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.ResizeRedraw, true);
-            BackColor = Color.FromArgb(250, 250, 251);
+            BackColor = Color.White;
             Font = _rowFont;
-            Width = 208;
+            Width = 220;
             Height = HeaderHeight + RowHeight + FooterHeight;
             Cursor = Cursors.Default;
         }
@@ -159,11 +164,18 @@ namespace SnapPin
             return new Rectangle(Width - 30, 7, 22, 22);
         }
 
+        private bool ButtonEnabled(int index)
+        {
+            if (_selected < 0 || _selected >= _rows.Count) return false;
+            var row = _rows[_selected];
+            return index == 4 || (!row.Locked && !row.ParentLocked);
+        }
+
         private int ButtonAt(Point p)
         {
             if (p.Y < Height - FooterHeight + 6) return -1;
             int x = 8;
-            int[] widths = { 34, 28, 28, 30, 42 };
+            int[] widths = ButtonWidths;
             for (int i = 0; i < widths.Length; i++)
             {
                 if (p.X >= x && p.X <= x + widths[i] && p.Y >= Height - FooterHeight + 6 &&
@@ -189,7 +201,7 @@ namespace SnapPin
 
             Rectangle box = new Rectangle(0, 0, Width - 1, Height - 1);
             using (GraphicsPath path = RoundedPath(box, 6f))
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(250, 250, 251)))
+            using (SolidBrush fill = new SolidBrush(Color.White))
             using (Pen edge = new Pen(Color.FromArgb(215, 218, 223)))
             {
                 g.FillPath(fill, path);
@@ -206,8 +218,7 @@ namespace SnapPin
                 g.DrawString(groupCount + " 组", _smallFont, count, 10 + _titleFont.Height * 3, 13);
 
             Rectangle add = AddGroupRect();
-            using (SolidBrush bg = new SolidBrush(_hoverAddGroup ? Color.FromArgb(226, 239, 255) : Color.FromArgb(244, 246, 249)))
-            using (Pen edge = new Pen(Color.FromArgb(205, 216, 230)))
+            using (SolidBrush bg = new SolidBrush(_hoverAddGroup ? UiTheme.Selected : Color.FromArgb(244, 246, 249)))
                 g.FillRectangle(bg, add);
             using (Pen edge = new Pen(Color.FromArgb(205, 216, 230)))
                 g.DrawRectangle(edge, add);
@@ -235,7 +246,7 @@ namespace SnapPin
                 bool selected = i == _selected;
                 bool hover = i == _hoverRow && !selected;
                 if (selected)
-                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(226, 239, 255)))
+                    using (SolidBrush bg = new SolidBrush(UiTheme.Selected))
                         g.FillRectangle(bg, r);
                 else if (hover)
                     using (SolidBrush bg = new SolidBrush(Color.FromArgb(241, 244, 248)))
@@ -273,20 +284,20 @@ namespace SnapPin
                     g.FillRectangle(thumb, Width - 5, thumbY, 2, barH);
             }
 
-            string[] labels = { "复制", "↑", "↓", "×", "改名" };
-            int[] widths = { 34, 28, 28, 30, 42 };
+            string[] labels = Labels;
+            int[] widths = ButtonWidths;
             int x = 8;
-            int y = Height - FooterHeight + 6;
+            int y = Height - FooterHeight + 8;
+            using (var line = new Pen(UiTheme.Line))
+                g.DrawLine(line, 10, Height - FooterHeight + 2, Width - 10, Height - FooterHeight + 2);
             for (int i = 0; i < labels.Length; i++)
             {
-                Rectangle br = new Rectangle(x, y, widths[i], 22);
-                bool active = i == _hoverButton;
-                using (SolidBrush bg = new SolidBrush(active ? Color.FromArgb(226, 239, 255) : Color.FromArgb(244, 246, 249)))
-                    g.FillRectangle(bg, br);
-                using (Pen edge = new Pen(Color.FromArgb(218, 221, 226)))
-                    g.DrawRectangle(edge, br);
+                Rectangle br = new Rectangle(x, y, widths[i], 26);
+                bool enabled = ButtonEnabled(i);
+                bool active = enabled && i == _hoverButton;
+                UiTheme.Fill(g, br, 5, active ? (i == 3 ? Color.MistyRose : UiTheme.Selected) : UiTheme.Surface);
                 TextRenderer.DrawText(g, labels[i], _smallFont, br,
-                    Color.FromArgb(70, 74, 80),
+                    !enabled ? Color.FromArgb(157, 168, 183) : i == 3 ? UiTheme.Danger : UiTheme.Ink,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 x += widths[i] + 4;
             }
@@ -301,13 +312,13 @@ namespace SnapPin
                     // 子控件拖到图层组标题时，整行高亮表示“放入该组”，而不是画组间插入线。
                     using (SolidBrush fill = new SolidBrush(Color.FromArgb(36, 30, 136, 229)))
                         g.FillRectangle(fill, target.X + 2, target.Y, target.Width - 4, target.Height - 1);
-                    using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 1.5f))
+                    using (Pen p = new Pen(UiTheme.Accent, 1.5f))
                         g.DrawRectangle(p, target.X + 2, target.Y, target.Width - 5, target.Height - 2);
                 }
                 else
                 {
                     int lineY = _dragAfter ? target.Bottom - 1 : target.Top;
-                    using (Pen p = new Pen(Color.FromArgb(30, 136, 229), 2f))
+                    using (Pen p = new Pen(UiTheme.Accent, 2f))
                         g.DrawLine(p, 5, lineY, Width - 5, lineY);
                 }
             }
@@ -339,7 +350,7 @@ namespace SnapPin
         {
             if (row.IsActiveGroup)
             {
-                using (SolidBrush accent = new SolidBrush(Color.FromArgb(30, 136, 229)))
+                using (SolidBrush accent = new SolidBrush(UiTheme.Accent))
                     g.FillRectangle(accent, r.X, r.Y + 4, 2, RowHeight - 8);
             }
 
@@ -366,15 +377,12 @@ namespace SnapPin
                 g.DrawLine(p, folder.X + 6, folder.Y + 1, folder.X + 10, folder.Y + 3);
             }
 
-            using (SolidBrush text = new SolidBrush(row.Visible
-                ? Color.FromArgb(38, 40, 44) : Color.FromArgb(165, 168, 173)))
-                g.DrawString(row.Name, _rowFont, text, r.X + 48,
-                    r.Y + (RowHeight - _rowFont.Height) / 2f);
+            DrawName(g, row, new Rectangle(r.X + 48, r.Y, r.Width - 128, r.Height));
 
             int childCount = row.ChildCount;
             if (childCount > 0)
             {
-                string countText = childCount.ToString();
+                string countText = childCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
                 using (SolidBrush count = new SolidBrush(Color.FromArgb(145, 149, 155)))
                     g.DrawString(countText, _smallFont, count, r.Right - 78, r.Y + 8);
             }
@@ -382,18 +390,21 @@ namespace SnapPin
 
         private void DrawLayerRow(Graphics g, Rectangle r, LayerRowData row)
         {
-            Rectangle dot = new Rectangle(r.X + 24, r.Y + 10, 8, 8);
-            using (SolidBrush fill = new SolidBrush(row.Visible
-                ? Color.FromArgb(30, 136, 229) : Color.FromArgb(190, 194, 200)))
-                g.FillEllipse(fill, dot);
-
-            using (SolidBrush text = new SolidBrush(row.Visible
-                ? Color.FromArgb(38, 40, 44) : Color.FromArgb(165, 168, 173)))
-                g.DrawString(row.Name, _rowFont, text, r.X + 46,
-                    r.Y + (RowHeight - _rowFont.Height) / 2f);
+            Rectangle dot = new Rectangle(r.X + 29, r.Y + 9, 9, 9);
+            Color color = row.Ink.IsEmpty ? UiTheme.Accent : row.Ink;
+            using (var fill = new SolidBrush(row.Visible ? color : UiTheme.Line)) g.FillEllipse(fill, dot);
+            using (var edge = new Pen(Color.FromArgb(42, 0, 0, 0))) g.DrawEllipse(edge, dot);
+            DrawName(g, row, new Rectangle(r.X + 48, r.Y, r.Width - 104, r.Height));
         }
 
-        private void DrawLock(Graphics g, Rectangle box, bool locked, bool parentLocked, bool hover)
+        private void DrawName(Graphics g, LayerRowData row, Rectangle r)
+        {
+            TextRenderer.DrawText(g, row.Name, _rowFont, r, row.Visible ? UiTheme.Ink : UiTheme.Muted,
+                TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+
+        private static void DrawLock(Graphics g, Rectangle box, bool locked, bool parentLocked, bool hover)
         {
             Color color = locked ? Color.FromArgb(50, 54, 60) : Color.FromArgb(158, 162, 168);
             using (Pen p = new Pen(color, 1.2f))
@@ -416,7 +427,7 @@ namespace SnapPin
             }
         }
 
-        private void DrawEye(Graphics g, Rectangle eye, bool visible, bool hover)
+        private static void DrawEye(Graphics g, Rectangle eye, bool visible, bool hover)
         {
             Color color = visible ? Color.FromArgb(60, 64, 70) : Color.FromArgb(160, 163, 168);
             using (Pen p = new Pen(color, 1f))
@@ -467,6 +478,7 @@ namespace SnapPin
             int button = ButtonAt(e.Location);
             if (button >= 0)
             {
+                if (!ButtonEnabled(button)) return;
                 if (button == 0) { if (DuplicateClicked != null) DuplicateClicked(); }
                 else if (button == 1) { if (MoveRequested != null) MoveRequested(_selected, -1); }
                 else if (button == 2) { if (MoveRequested != null) MoveRequested(_selected, 1); }
@@ -536,12 +548,15 @@ namespace SnapPin
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
-            if (AddGroupRect().Contains(e.Location)) return;
+            if (e.Button != MouseButtons.Left || AddGroupRect().Contains(e.Location)) return;
             int row = RowAt(e.Location);
             if (row >= 0 && !EyeRect(row).Contains(e.Location) &&
                 !LockRect(row).Contains(e.Location) &&
                 !( _rows[row].IsGroup && ChevronRect(row).Contains(e.Location)))
             {
+                _dragArmed = _draggingRow = false;
+                _dragFromRow = _dragTargetRow = -1;
+                Capture = false;
                 if (EditRequested != null) EditRequested(row);
                 else if (RenameRequested != null) RenameRequested(row);
             }
@@ -584,9 +599,17 @@ namespace SnapPin
                 }
             }
 
-            _hoverClose = close;
-            if (row != _hoverRow || button != _hoverButton || add != _hoverAddGroup)
+            string hint = add ? "新建图层组" : close ? "收起图层" :
+                button >= 0 ? (button == 1 ? "上移" : button == 2 ? "下移" : Labels[button]) :
+                row < 0 ? "" : EyeRect(row).Contains(e.Location) ? (_rows[row].Visible ? "隐藏" : "显示") :
+                LockRect(row).Contains(e.Location) ? (_rows[row].ParentLocked ? "请先解锁图层组" :
+                    _rows[row].Locked ? "解锁" : "锁定") : _rows[row].Name +
+                (_rows[row].IsGroup ? "  ·  双击改名" : _rows[row].Locked || _rows[row].ParentLocked
+                    ? "  ·  解锁后可编辑属性" : "  ·  双击编辑属性");
+            if (hint != _hint) { _hint = hint; _tip.SetToolTip(this, hint); }
+            if (row != _hoverRow || button != _hoverButton || add != _hoverAddGroup || close != _hoverClose)
             {
+                _hoverClose = close;
                 _hoverRow = row;
                 _hoverButton = button;
                 _hoverAddGroup = add;
@@ -644,6 +667,7 @@ namespace SnapPin
         {
             if (disposing)
             {
+                _tip.Dispose();
                 _titleFont.Dispose();
                 _rowFont.Dispose();
                 _smallFont.Dispose();
@@ -663,7 +687,7 @@ namespace SnapPin
                      ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.ResizeRedraw, true);
-            BackColor = Color.FromArgb(250, 250, 251);
+            BackColor = Color.White;
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
             Text = "";
@@ -680,7 +704,7 @@ namespace SnapPin
             Rectangle box = new Rectangle(0, 0, Width - 1, Height - 1);
             using (GraphicsPath path = RoundedPath(box, 6f))
             using (SolidBrush fill = new SolidBrush(_hover
-                ? Color.FromArgb(226, 239, 255) : Color.FromArgb(250, 250, 251)))
+                ? UiTheme.Selected : Color.White))
             using (Pen edge = new Pen(Color.FromArgb(205, 216, 230), 1f))
             {
                 g.FillPath(fill, path);

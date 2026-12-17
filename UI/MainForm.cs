@@ -5,26 +5,20 @@ using System.Windows.Forms;
 
 namespace SnapPin
 {
-    /// <summary>常驻托盘的主控窗（自身不可见），负责注册全局热键和调度各功能窗。</summary>
+    /// <summary>首次调用功能后创建，负责菜单和各功能窗口的调度。</summary>
     internal sealed class MainForm : Form
     {
-        private const int IdCapture = 1;
-        private const int IdPin = 2;
-        private const int IdScroll = 3;
-        private const int IdColor = 4;
-        private const int IdRuler = 5;
-        private const int IdMagnifier = 6;
-        private const int IdPassThrough = 7;
-
-        private readonly NotifyIcon _tray = new NotifyIcon();
+        private readonly TrayHost _tray;
+        private ContextMenuStrip _menu;
         private readonly List<ToolStripMenuItem> _hotkeyItems = new List<ToolStripMenuItem>();
         private bool _busy;
-        private bool _registered;
         private MagnifierForm _magnifier;
         private ColorPickerForm _colorPicker;
+        private SettingsForm _settings;
 
-        public MainForm()
+        public MainForm(TrayHost tray, int first)
         {
+            _tray = tray;
             Text = "SnapPin";
             ShowInTaskbar = false;
             WindowState = FormWindowState.Minimized;
@@ -32,12 +26,16 @@ namespace SnapPin
             Opacity = 0;
             Size = new Size(1, 1);
 
-            BuildTray();
-
             IntPtr forceHandle = Handle;
-            RegisterAll();
+            _tray.Command += QueueCommand;
+            QueueCommand(first);
+        }
 
-            AppSettings.Current.ApplyAutoStart();
+        private void QueueCommand(int id)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            try { BeginInvoke((Action)(() => Dispatch(id))); }
+            catch (InvalidOperationException) { } // 正在关闭
         }
 
         protected override void SetVisibleCore(bool value)
@@ -46,18 +44,8 @@ namespace SnapPin
             base.SetVisibleCore(false);
         }
 
-        private void BuildTray()
+        private void BuildMenu()
         {
-            Icon icon;
-            try
-            {
-                icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            }
-            catch
-            {
-                icon = SystemIcons.Application;
-            }
-
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Font = new Font("Microsoft YaHei", 9f);
 
@@ -122,15 +110,8 @@ namespace SnapPin
             exit.Click += delegate { ExitApp(); };
             menu.Items.Add(exit);
 
-            _tray.Icon = icon;
-            _tray.Text = "SnapPin 截图贴图";
-            _tray.ContextMenuStrip = menu;
-            _tray.Visible = true;
-            _tray.MouseClick += delegate(object sender, MouseEventArgs e)
-            {
-                // 左键单击托盘图标直接进入区域截图；右键继续弹出菜单。
-                if (e.Button == MouseButtons.Left) DoCapture(CaptureMode.Rect);
-            };
+            _menu = menu;
+            RefreshMenuText();
         }
 
         private void RefreshMenuText()
@@ -153,79 +134,23 @@ namespace SnapPin
             return string.IsNullOrEmpty(text) ? "未设置" : text;
         }
 
-        private void RegisterAll()
-        {
-            if (_registered)
-            {
-                NativeMethods.UnregisterHotKey(Handle, IdCapture);
-                NativeMethods.UnregisterHotKey(Handle, IdPin);
-                NativeMethods.UnregisterHotKey(Handle, IdScroll);
-                NativeMethods.UnregisterHotKey(Handle, IdColor);
-                NativeMethods.UnregisterHotKey(Handle, IdRuler);
-                NativeMethods.UnregisterHotKey(Handle, IdMagnifier);
-                NativeMethods.UnregisterHotKey(Handle, IdPassThrough);
-                _registered = false;
-            }
-
-            AppSettings cfg = AppSettings.Current;
-            List<string> failed = new List<string>();
-
-            HotkeyDef cap = HotkeyDef.Parse(cfg.CaptureHotkey);
-            HotkeyDef pin = HotkeyDef.Parse(cfg.PinHotkey);
-            HotkeyDef scroll = HotkeyDef.Parse(cfg.ScrollHotkey);
-            HotkeyDef color = HotkeyDef.Parse(cfg.ColorHotkey);
-            HotkeyDef ruler = HotkeyDef.Parse(cfg.RulerHotkey);
-            HotkeyDef magnifier = HotkeyDef.Parse(cfg.MagnifierHotkey);
-            HotkeyDef passThrough = HotkeyDef.Parse(cfg.PassThroughHotkey);
-
-            if (cap.Key != Keys.None && !cap.Register(Handle, IdCapture)) failed.Add("区域截图 " + cfg.CaptureHotkey);
-            if (pin.Key != Keys.None && !pin.Register(Handle, IdPin)) failed.Add("贴图 " + cfg.PinHotkey);
-            if (scroll.Key != Keys.None && !scroll.Register(Handle, IdScroll)) failed.Add("长截图 " + cfg.ScrollHotkey);
-            if (color.Key != Keys.None && !color.Register(Handle, IdColor)) failed.Add("取色 " + cfg.ColorHotkey);
-            if (ruler.Key != Keys.None && !ruler.Register(Handle, IdRuler)) failed.Add("屏幕标尺 " + cfg.RulerHotkey);
-            if (magnifier.Key != Keys.None && !magnifier.Register(Handle, IdMagnifier)) failed.Add("放大镜 " + cfg.MagnifierHotkey);
-            if (passThrough.Key != Keys.None && !passThrough.Register(Handle, IdPassThrough)) failed.Add("鼠标穿透 " + cfg.PassThroughHotkey);
-
-            _registered = true;
-            RefreshMenuText();
-
-            if (failed.Count > 0)
-            {
-                Toast("这些热键被别的程序占用了：" + string.Join("、", failed.ToArray()) +
-                      "。可在「设置」里换一组。");
-            }
-        }
-
         private void Dispatch(int id)
         {
             switch (id)
             {
-                case IdCapture: DoCapture(CaptureMode.Rect); break;
-                case IdPin: DoPinClipboard(); break;
-                case IdScroll: DoCapture(CaptureMode.Scroll); break;
-                case IdColor: DoColorPicker(); break;
-                case IdRuler: DoRuler(); break;
-                case IdMagnifier: DoMagnifier(); break;
-                case IdPassThrough: TogglePinPassthrough(); break;
+                case TrayHost.Menu:
+                    if (_menu == null) BuildMenu();
+                    NativeMethods.SetForegroundWindow(_tray.Handle);
+                    _menu.Show(Cursor.Position);
+                    break;
+                case TrayHost.Capture: DoCapture(CaptureMode.Rect); break;
+                case TrayHost.Pin: DoPinClipboard(); break;
+                case TrayHost.Scroll: DoCapture(CaptureMode.Scroll); break;
+                case TrayHost.Color: DoColorPicker(); break;
+                case TrayHost.Ruler: DoRuler(); break;
+                case TrayHost.Magnifier: DoMagnifier(); break;
+                case TrayHost.PassThrough: TogglePinPassthrough(); break;
             }
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == NativeMethods.WM_HOTKEY)
-            {
-                int id = m.WParam.ToInt32();
-                try
-                {
-                    BeginInvoke((Action)delegate { Dispatch(id); });
-                }
-                catch
-                {
-                    // 窗柄已释放
-                }
-                return;
-            }
-            base.WndProc(ref m);
         }
 
         // ───────── 功能 ─────────
@@ -251,20 +176,20 @@ namespace SnapPin
 
                     if (mode == CaptureMode.Rect)
                     {
+                        string message = overlay.ResultMessage;
                         AppSettings cfg = AppSettings.Current;
                         Rectangle r = overlay.SelectedScreenRect;
                         if (r.Width > 1 && r.Height > 1)
                         {
                             cfg.LastRect = r.X + "," + r.Y + "," + r.Width + "," + r.Height;
-                            cfg.Save();
+                            if (!cfg.Save())
+                                message += " 上次选区仅在本次运行期间有效。";
                         }
 
-                        if (!string.IsNullOrEmpty(overlay.ResultMessage))
-                            Toast(overlay.ResultMessage);
+                        if (!string.IsNullOrEmpty(message)) Toast(message);
                     }
                     else
                     {
-                        if (overlay.SelectedBitmap != null) overlay.SelectedBitmap.Dispose();
                         ScrollCaptureBar bar = new ScrollCaptureBar(overlay.SelectedScreenRect);
                         bar.Show();
                     }
@@ -315,6 +240,8 @@ namespace SnapPin
                 return;
             }
 
+            _busy = true;
+            Bitmap shot = null;
             try
             {
                 Rectangle virtualBounds = ScreenCapture.VirtualBounds();
@@ -327,7 +254,7 @@ namespace SnapPin
                 }
 
                 Rectangle bounds;
-                Bitmap shot = ScreenCapture.CaptureVirtualScreen(out bounds, cfg.CaptureCursor);
+                shot = ScreenCapture.CaptureVirtualScreen(out bounds, cfg.CaptureCursor);
                 Rectangle screenRect = rect;
                 using (CaptureOverlay overlay = new CaptureOverlay(shot, bounds, CaptureMode.Rect, screenRect))
                 {
@@ -340,6 +267,11 @@ namespace SnapPin
             catch (Exception ex)
             {
                 Toast("按上次区域截图失败：" + ex.Message);
+            }
+            finally
+            {
+                shot?.Dispose();
+                _busy = false;
             }
         }
 
@@ -359,14 +291,23 @@ namespace SnapPin
                     Toast("读取剪贴板图片失败。");
                     return;
                 }
-
-                Bitmap copy = new Bitmap(img.Width, img.Height);
-                using (Graphics g = Graphics.FromImage(copy))
-                    g.DrawImage(img, 0, 0, img.Width, img.Height);
-                img.Dispose();
-
-                PinForm pin = new PinForm(copy);
-                pin.Show();
+                Bitmap copy = null;
+                PinForm pin = null;
+                try
+                {
+                    copy = img as Bitmap ?? new Bitmap(img);
+                    if (ReferenceEquals(copy, img)) img = null;
+                    pin = new PinForm(copy);
+                    copy = null;
+                    pin.Show();
+                    pin = null;
+                }
+                finally
+                {
+                    img?.Dispose();
+                    copy?.Dispose();
+                    pin?.Dispose();
+                }
             }
             catch (Exception ex)
             {
@@ -441,13 +382,24 @@ namespace SnapPin
 
         private void ShowSettings()
         {
+            if (_settings != null) { _settings.Activate(); return; }
             using (SettingsForm f = new SettingsForm())
             {
-                if (f.ShowDialog() == DialogResult.OK)
+                _settings = f;
+                _tray.RecordKey += f.TryRecordHotkey;
+                DialogResult result;
+                try { result = f.ShowDialog(); }
+                finally
                 {
-                    RegisterAll();
+                    _tray.RecordKey -= f.TryRecordHotkey;
+                    _settings = null;
+                }
+                if (result == DialogResult.OK)
+                {
+                    bool success = _tray.RegisterAll();
+                    RefreshMenuText();
                     MountForm.ApplySettings();
-                    Toast("设置已保存，热键已重新注册。");
+                    if (success) Toast("设置已保存，热键已重新注册。");
                 }
             }
         }
@@ -459,48 +411,16 @@ namespace SnapPin
             Toast(message);
         }
 
-        private void Toast(string message)
-        {
-            try
-            {
-                _tray.ShowBalloonTip(2500, "SnapPin", message, ToolTipIcon.Info);
-            }
-            catch
-            {
-                // 气泡提示失败不影响功能
-            }
-        }
+        private void Toast(string message) => _tray.Toast(message);
 
-        private void ExitApp()
-        {
-            try
-            {
-                NativeMethods.UnregisterHotKey(Handle, IdCapture);
-                NativeMethods.UnregisterHotKey(Handle, IdPin);
-                NativeMethods.UnregisterHotKey(Handle, IdScroll);
-                NativeMethods.UnregisterHotKey(Handle, IdColor);
-                NativeMethods.UnregisterHotKey(Handle, IdRuler);
-                NativeMethods.UnregisterHotKey(Handle, IdMagnifier);
-                NativeMethods.UnregisterHotKey(Handle, IdPassThrough);
-            }
-            catch
-            {
-            }
-
-            _tray.Visible = false;
-            _tray.Dispose();
-            Application.Exit();
-        }
+        private static void ExitApp() => Application.Exit();
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                if (_tray != null)
-                {
-                    _tray.Visible = false;
-                    _tray.Dispose();
-                }
+                _tray.Command -= QueueCommand;
+                _menu?.Dispose();
             }
             base.Dispose(disposing);
         }

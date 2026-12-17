@@ -34,8 +34,8 @@ namespace SnapPin
         public string SaveDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "SnapPin");
 
-        public bool AutoStart = false;
-        public bool CaptureCursor = false;
+        public bool AutoStart;
+        public bool CaptureCursor;
         public int PinOpacity = 100;
         public bool PinTopMost = true;
 
@@ -67,7 +67,7 @@ namespace SnapPin
                 foreach (string raw in File.ReadAllLines(FilePath, Encoding.UTF8))
                 {
                     string line = raw.Trim();
-                    if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#")) continue;
+                    if (line.Length == 0 || line.StartsWith(";", StringComparison.Ordinal) || line.StartsWith("#", StringComparison.Ordinal)) continue;
 
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
@@ -133,8 +133,11 @@ namespace SnapPin
             return s;
         }
 
-        public void Save()
+        public AppSettings Copy() => (AppSettings)MemberwiseClone();
+
+        public bool Save()
         {
+            string temp = null;
             try
             {
                 Directory.CreateDirectory(Dir);
@@ -168,12 +171,38 @@ namespace SnapPin
                 lines.Add("mount.topmost=" + (MountTopMost ? "1" : "0"));
                 lines.Add("ink.color=" + InkColor);
                 lines.Add("ink.width=" + InkWidth.ToString(CultureInfo.InvariantCulture));
-                File.WriteAllLines(FilePath, lines, Encoding.UTF8);
+                temp = Path.Combine(Dir, Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllLines(temp, lines, Encoding.UTF8);
+                if (File.Exists(FilePath)) File.Replace(temp, FilePath, null);
+                else File.Move(temp, FilePath);
+                return true;
             }
             catch
             {
-                // 写入失败不打断主流程
+                if (temp != null)
+                {
+                    try { File.Delete(temp); } catch { }
+                }
+                return false;
             }
+        }
+
+        // 试用另一个副本时，不接管仍然有效的开机启动路径。显式保存设置时再应用。
+        public void EnsureAutoStart()
+        {
+            if (!AutoStart) return;
+            try
+            {
+                using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    var existing = rk?.GetValue("SnapPin") as string;
+                    if (!string.IsNullOrWhiteSpace(existing) && File.Exists(existing.Trim().Trim('"'))) return;
+                }
+                ApplyAutoStart();
+            }
+            catch (System.Security.SecurityException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
         }
 
         public void ApplyAutoStart()
@@ -187,7 +216,7 @@ namespace SnapPin
 
                     if (AutoStart)
                     {
-                        rk.SetValue("SnapPin", "\"" + System.Windows.Forms.Application.ExecutablePath + "\"");
+                        rk.SetValue("SnapPin", "\"" + System.Reflection.Assembly.GetEntryAssembly().Location + "\"");
                     }
                     else if (rk.GetValue("SnapPin") != null)
                     {

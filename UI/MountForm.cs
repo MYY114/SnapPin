@@ -509,7 +509,7 @@ namespace SnapPin
                 string dir = Path.Combine(Path.GetTempPath(), "SnapPin", "Mount");
                 Directory.CreateDirectory(dir);
                 string file = Path.Combine(dir, "SnapPin_Mount_" +
-                    DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+                    DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture) + ".png");
                 _bmp.Save(file, ImageFormat.Png);
                 _dragTempFile = file;
 
@@ -691,7 +691,7 @@ namespace SnapPin
         {
             try
             {
-                Clipboard.SetImage(new Bitmap(_bmp));
+                Clipboard.SetImage(_bmp);
             }
             catch (Exception ex)
             {
@@ -706,7 +706,7 @@ namespace SnapPin
             using (SaveFileDialog dlg = new SaveFileDialog())
             {
                 dlg.InitialDirectory = cfg.EnsureSaveDir();
-                dlg.FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                dlg.FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".png";
                 dlg.Filter = "PNG 图片|*.png|JPEG 图片|*.jpg";
                 if (dlg.ShowDialog() != DialogResult.OK) return;
 
@@ -743,6 +743,8 @@ namespace SnapPin
         {
             if (disposing)
             {
+                OpenMounts.Remove(this);
+                ContextMenuStrip?.Dispose();
                 _collapseTimer.Dispose();
                 _expandTimer.Dispose();
                 _hoverTimer.Dispose();

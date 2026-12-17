@@ -138,7 +138,8 @@ namespace SnapPin
             input.mi.dwFlags = MOUSEEVENTF_WHEEL;
             input.mi.time = 0;
             input.mi.dwExtraInfo = UIntPtr.Zero;
-            SendInput(1, ref input, Marshal.SizeOf(typeof(INPUT)));
+            if (SendInput(1, ref input, Marshal.SizeOf<INPUT>()) != 1)
+                throw new InvalidOperationException("无法自动滚动，请改用手动滚动。");
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -177,7 +178,7 @@ namespace SnapPin
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int maxCount);
+        public static extern int GetWindowText(IntPtr hWnd, [Out] char[] text, int maxCount);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct ICONINFO
@@ -231,7 +232,7 @@ namespace SnapPin
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int maxCount);
+        public static extern int GetClassName(IntPtr hWnd, [Out] char[] name, int maxCount);
 
         [DllImport("user32.dll")]
         public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);

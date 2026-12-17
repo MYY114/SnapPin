@@ -78,12 +78,19 @@ namespace SnapPin
         {
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape) Close();
+            if (e.KeyCode == Keys.ShiftKey) Invalidate();
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            base.OnKeyUp(e);
+            if (e.KeyCode == Keys.ShiftKey) Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.DrawImage(_screen, 0, 0);
+            g.DrawImageUnscaled(_screen, 0, 0);
 
             using (SolidBrush dim = new SolidBrush(Color.FromArgb(48, 0, 0, 0)))
                 g.FillRectangle(dim, ClientRectangle);
@@ -123,12 +130,12 @@ namespace SnapPin
                 if (shift)
                 {
                     main = lineLen + " px";
-                    sub = string.Format("角度 {0:F0}°", angle);
+                    sub = string.Format(System.Globalization.CultureInfo.CurrentCulture, "角度 {0:F0}°", angle);
                 }
                 else
                 {
                     main = w + " × " + h + " px";
-                    sub = string.Format("对角线 {0} px · {1:F0}°", lineLen, angle);
+                    sub = string.Format(System.Globalization.CultureInfo.CurrentCulture, "对角线 {0} px · {1:F0}°", lineLen, angle);
                 }
 
                 using (Pen line = new Pen(Accent, 2))
@@ -149,12 +156,11 @@ namespace SnapPin
                 using (Pen p = new Pen(Color.FromArgb(90, 255, 255, 255)))
                     g.DrawRectangle(p, badge);
                 g.DrawString(main, BadgeFont, Brushes.White, bx + 10, by + 3);
-                g.DrawString(sub, UiFont,
-                    new SolidBrush(Color.FromArgb(170, 200, 200, 200)), bx + 10, by + 25);
-
-                g.DrawString("起点 " + _start.X + "," + _start.Y,
-                    UiFont, new SolidBrush(Color.FromArgb(150, 200, 200, 200)),
-                    _start.X + 8, _start.Y - 20);
+                using (var detail = new SolidBrush(Color.FromArgb(170, 200, 200, 200)))
+                    g.DrawString(sub, UiFont, detail, bx + 10, by + 25);
+                using (var origin = new SolidBrush(Color.FromArgb(150, 200, 200, 200)))
+                    g.DrawString("起点 " + _start.X + "," + _start.Y, UiFont, origin,
+                        _start.X + 8, _start.Y - 20);
             }
 
             string tip = "拖动测量 · Shift 测单线 · 右键重测 · Esc 退出";
@@ -176,13 +182,13 @@ namespace SnapPin
                 {
                     int len = (x % 100 == 0) ? 12 : 6;
                     g.DrawLine(tick, x, 0, x, len);
-                    if (x % 100 == 0) g.DrawString(x.ToString(), TickFont, text, x + 2, 12);
+                    if (x % 100 == 0) g.DrawString(x.ToString(System.Globalization.CultureInfo.CurrentCulture), TickFont, text, x + 2, 12);
                 }
                 for (int y = 0; y < ClientSize.Height; y += step)
                 {
                     int len = (y % 100 == 0) ? 12 : 6;
                     g.DrawLine(tick, 0, y, len, y);
-                    if (y % 100 == 0) g.DrawString(y.ToString(), TickFont, text, 14, y + 2);
+                    if (y % 100 == 0) g.DrawString(y.ToString(System.Globalization.CultureInfo.CurrentCulture), TickFont, text, 14, y + 2);
                 }
             }
         }

@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 
 namespace SnapPin
 {
@@ -60,6 +59,11 @@ namespace SnapPin
             return new Rectangle(cx, cy, BoxSize, totalHeight);
         }
 
+        public static Rectangle Damage(Point cursor, Size client, Rectangle avoid)
+        {
+            return Rectangle.Inflate(Place(cursor, client, BoxSize + 6 + InfoHeight, avoid), 4, 4);
+        }
+
         /// <param name="source">屏幕或选区位图。</param>
         /// <param name="sourceOrigin">source 左上角对应的屏幕坐标。</param>
         /// <param name="screenPoint">当前光标对应的屏幕坐标。</param>
@@ -73,27 +77,24 @@ namespace SnapPin
             int y = total.Y;
 
             Rectangle box = new Rectangle(x, y, BoxSize, BoxSize);
-            using (Bitmap tile = new Bitmap(Grid, Grid, PixelFormat.Format32bppArgb))
+            // 直接放大有效像素；屏幕边缘超出的格子仍为黑色。
+            g.FillRectangle(Brushes.Black, box);
+            if (source != null)
             {
                 int left = screenPoint.X - sourceOrigin.X - Grid / 2;
                 int top = screenPoint.Y - sourceOrigin.Y - Grid / 2;
-                for (int py = 0; py < Grid; py++)
+                Rectangle valid = Rectangle.Intersect(new Rectangle(left, top, Grid, Grid),
+                    new Rectangle(Point.Empty, source.Size));
+                if (valid.Width > 0 && valid.Height > 0)
                 {
-                    for (int px = 0; px < Grid; px++)
-                    {
-                        int sx = left + px;
-                        int sy = top + py;
-                        Color c = Color.Black;
-                        if (source != null && sx >= 0 && sy >= 0 &&
-                            sx < source.Width && sy < source.Height)
-                            c = source.GetPixel(sx, sy);
-                        tile.SetPixel(px, py, c);
-                    }
+                    var target = new Rectangle(x + (valid.X - left) * Cell, y + (valid.Y - top) * Cell,
+                        valid.Width * Cell, valid.Height * Cell);
+                    GraphicsState state = g.Save();
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(source, target, valid, GraphicsUnit.Pixel);
+                    g.Restore(state);
                 }
-
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(tile, box);
             }
 
             g.DrawRectangle(Pens.Black, box);

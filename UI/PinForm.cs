@@ -257,20 +257,21 @@ namespace SnapPin
         {
             try
             {
-                Bitmap next = new Bitmap(_bmp);
-                next.RotateFlip(type);
-                ReplaceBitmap(next);
+                _bmp.RotateFlip(type);
+                ApplyScale();
             }
-            catch
+            catch (Exception ex)
             {
+                MessageBox.Show(this, ex.Message, "贴图旋转失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
         private void ApplyMatrix(ColorMatrix matrix)
         {
+            Bitmap next = null;
             try
             {
-                Bitmap next = new Bitmap(_bmp.Width, _bmp.Height, PixelFormat.Format32bppArgb);
+                next = new Bitmap(_bmp.Width, _bmp.Height, PixelFormat.Format32bppArgb);
                 using (Graphics g = Graphics.FromImage(next))
                 using (ImageAttributes ia = new ImageAttributes())
                 {
@@ -280,8 +281,10 @@ namespace SnapPin
                 }
                 ReplaceBitmap(next);
             }
-            catch
+            catch (Exception ex)
             {
+                if (!ReferenceEquals(next, _bmp)) next?.Dispose();
+                MessageBox.Show(this, ex.Message, "贴图处理失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -414,7 +417,7 @@ namespace SnapPin
         {
             try
             {
-                Clipboard.SetImage(new Bitmap(_bmp));
+                Clipboard.SetImage(_bmp);
             }
             catch (Exception ex)
             {
@@ -428,7 +431,7 @@ namespace SnapPin
             using (SaveFileDialog dlg = new SaveFileDialog())
             {
                 dlg.InitialDirectory = cfg.EnsureSaveDir();
-                dlg.FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                dlg.FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".png";
                 dlg.Filter = "PNG 图片|*.png|JPEG 图片|*.jpg";
                 if (dlg.ShowDialog() != DialogResult.OK) return;
 
@@ -448,7 +451,12 @@ namespace SnapPin
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _bmp != null) _bmp.Dispose();
+            if (disposing)
+            {
+                OpenPins.Remove(this);
+                ContextMenuStrip?.Dispose();
+                _bmp?.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

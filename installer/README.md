@@ -25,7 +25,7 @@ installer/runtime/ndp48-x86-x64-allos-enu.exe
 ```powershell
 Set-Location <SnapPin 项目根>
 dotnet build SnapPin.csproj -c Release
-& "C:\Users\Administrator\AppData\Local\Programs\Inno Setup 6\ISCC.exe" installer\SnapPin.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\SnapPin.iss
 ```
 
 产物：
