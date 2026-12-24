@@ -5491,10 +5491,32 @@ namespace SnapPin
             if (_work == null) return;
             try
             {
-                AppSettings cfg = AppSettings.Current;
-                string dir = cfg.EnsureSaveDir();
-                string file = ImageExport.SaveNew(_work, dir, DateTime.Now);
-                ResultMessage = "已保存到 " + file;
+                using (var dialog = new SaveFileDialog
+                {
+                    Title = "保存截图",
+                    InitialDirectory = AppSettings.Current.EnsureSaveDir(),
+                    FileName = "SnapPin_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture),
+                    Filter = "PNG 图片|*.png|JPEG 图片|*.jpg;*.jpeg|BMP 图片|*.bmp",
+                    AddExtension = true,
+                    OverwritePrompt = true,
+                    RestoreDirectory = true
+                })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    ImageFormat format;
+                    switch (System.IO.Path.GetExtension(dialog.FileName).ToLowerInvariant())
+                    {
+                        case ".png": format = ImageFormat.Png; break;
+                        case ".jpg":
+                        case ".jpeg": format = ImageFormat.Jpeg; break;
+                        case ".bmp": format = ImageFormat.Bmp; break;
+                        default:
+                            MessageBox.Show(this, "请选择 PNG、JPEG 或 BMP 图片格式。", "SnapPin");
+                            return;
+                    }
+                    _work.Save(dialog.FileName, format);
+                    ResultMessage = "已保存到 " + dialog.FileName;
+                }
                 Confirmed = true;
                 Close();
             }

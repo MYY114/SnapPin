@@ -4,15 +4,15 @@
 ; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "2.6.0"
+#define AppVersion "2.6.1"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 
 [Setup]
 AppId={{47A7993B-6C11-4F7D-A707-B7B774ADA4FF}
 AppName={#AppName}
-AppVersion={#AppVersion}-preview
-AppVerName={#AppName} {#AppVersion}-preview
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
 ArchitecturesAllowed=x64compatible
 MinVersion=10.0
 AppPublisher={#AppPublisher}
@@ -25,7 +25,7 @@ DisableProgramGroupPage=yes
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
-OutputBaseFilename=SnapPin-Setup-{#AppVersion}-preview-Compatible
+OutputBaseFilename=SnapPin-Setup-{#AppVersion}-Compatible
 SetupIconFile=..\Assets\app.ico
 UninstallDisplayIcon={app}\SnapPin.exe
 Compression=lzma2/max
