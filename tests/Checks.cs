@@ -39,6 +39,8 @@ internal static partial class Checks
                 case "scroll": Stitch(false, 1024, 600, 240, 32); break;
                 case "ocr": CheckOcr(args.Length > 2 ? args[2] : null); break;
                 case "video": CheckVideo(args[2]); break;
+                case "layout": OcrLayout(args[2]); break;
+                case "quality": OcrQuality(args.Length > 2 ? args[2] : "zh-Hans-CN"); break;
                 case "test": Regression(); break;
                 case "preview": Preview(args[2]); break;
                 default: throw new ArgumentException(args[1]);

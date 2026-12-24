@@ -20,10 +20,19 @@ namespace SnapPin
         public int Line;
     }
 
+    internal sealed class OcrResult : List<OcrWord>
+    {
+        internal string Engine;
+        internal bool Fallback;
+        internal bool Neural => Engine == "pp-ocr-v4";
+    }
+
     internal static class LocalOcr
     {
         private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1);
         internal static string Executable => typeof(LocalOcr).Assembly.Location;
+        private static string Worker => Path.Combine(Path.GetDirectoryName(Executable), "tools", "ocr", "SnapPin.Ocr.exe");
+        internal static bool HasModel => Environment.Is64BitOperatingSystem && File.Exists(Worker);
 
         internal static void RunWorker()
         {
@@ -112,8 +121,28 @@ namespace SnapPin
 
         private static List<OcrWord> Read(Bitmap source, string language, CancellationToken token)
         {
-            List<OcrWord> words;
-            using (var p = Process.Start(new ProcessStartInfo(Executable, "--ocr-worker")
+            if (language == "ppocr")
+                return Run(source, "zh-Hans-CN", Worker, token);
+            bool auto = language == "zh-Hans-CN" && HasModel;
+            if (auto)
+            {
+                try { return Run(source, language, Worker, token); }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is IOException ||
+                    ex is System.ComponentModel.Win32Exception || ex is TimeoutException)
+                {
+                    token.ThrowIfCancellationRequested();
+                }
+            }
+            var result = Run(source, language == "system" ? "zh-Hans-CN" : language, Executable, token);
+            result.Fallback = auto;
+            return result;
+        }
+
+        private static OcrResult Run(Bitmap source, string language, string program, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            OcrResult words;
+            using (var p = Process.Start(new ProcessStartInfo(program, "--ocr-worker")
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8
@@ -131,11 +160,12 @@ namespace SnapPin
                         send.Write(language);
                         send.Flush();
                         string tag = receive.ReadString();
-                        double scale = Math.Min(source.Width <= 540 && source.Height <= 300 ? 1.5d : 1d, 2560d / source.Width);
-                        words = ReadTiles(source, scale, timeout, send, receive, token);
+                        double scale = tag == "pp-ocr-v4" ? Math.Min(1d,4096d/source.Width) :
+                            Math.Min(source.Width <= 540 && source.Height <= 300 ? 1.5d : 1d, 2560d / source.Width);
+                        words = ReadTiles(source, scale, tag, timeout, send, receive, token);
                         if (tag.StartsWith("zh", StringComparison.OrdinalIgnoreCase) &&
                             (long)source.Width * source.Height <= 2000000 && source.Height <= 1400)
-                            RecheckSplits(words, () => ReadTiles(source, 0.75, timeout, send, receive, token));
+                            RecheckSplits(words, () => ReadTiles(source, 0.75, tag, timeout, send, receive, token));
                         send.Write(0);
                         send.Flush();
                     }
@@ -186,12 +216,13 @@ namespace SnapPin
         private static bool IsHan(OcrWord word) =>
             word.Text.Length == 1 && word.Text[0] >= 0x4e00 && word.Text[0] <= 0x9fff;
 
-        private static List<OcrWord> ReadTiles(Bitmap source, double scale, CancellationTokenSource timeout,
+        private static OcrResult ReadTiles(Bitmap source, double scale, string tag, CancellationTokenSource timeout,
             BinaryWriter send, BinaryReader receive, CancellationToken token)
         {
-            var words = new List<OcrWord>();
+            var words = new OcrResult { Engine = tag };
             int lineNo = 0;
-            int rowStep = (int)(1400 / scale);
+            int maxHeight = words.Neural ? Math.Min(1400, 4400000 / Math.Min(4096,source.Width) - 160) : 1400;
+            int rowStep = (int)(maxHeight / scale);
             for (int start = 0; start < source.Height; start += rowStep)
             {
                 token.ThrowIfCancellationRequested();
@@ -228,16 +259,19 @@ namespace SnapPin
                     finally { image.UnlockBits(data); }
                 }
                 int lines = receive.ReadInt32();
-                float ratio = (float)(1 / scale);
+                float ratioX = source.Width / (float)w;
+                float ratioY = (bottom - top) / (float)h;
                 for (int i = 0; i < lines; i++)
                 {
+                    // An active long page may legitimately take longer than one timeout.
+                    if (words.Neural) timeout.CancelAfter(45000);
                     int count = receive.ReadInt32();
                     bool keep = false;
                     for (int j = 0; j < count; j++)
                     {
                         string value = receive.ReadString();
-                        var box = new RectangleF(receive.ReadSingle() * ratio, top + receive.ReadSingle() * ratio,
-                            receive.ReadSingle() * ratio, receive.ReadSingle() * ratio);
+                        var box = new RectangleF(receive.ReadSingle() * ratioX, top + receive.ReadSingle() * ratioY,
+                            receive.ReadSingle() * ratioX, receive.ReadSingle() * ratioY);
                         if (j == 0) keep = box.Top + box.Height / 2 >= start && box.Top + box.Height / 2 < start + rowStep;
                         if (keep) words.Add(new OcrWord { Text = value, Line = lineNo, Box = box });
                     }

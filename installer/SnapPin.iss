@@ -4,7 +4,7 @@
 ; 产物默认输出到 dist\SnapPin-Setup-{#AppVersion}.exe
 
 #define AppName "SnapPin"
-#define AppVersion "2.6.1"
+#define AppVersion "2.6.2"
 #define AppPublisher "MYY114"
 #define AppURL "https://github.com/MYY114/SnapPin"
 
@@ -52,6 +52,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 Source: "..\bin\Release\net48\SnapPin.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\bin\Release\net48\SnapPin.exe.config"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\bin\Release\net48\tools\ocr\*"; DestDir: "{app}\tools\ocr"; Flags: ignoreversion
 Source: "..\tools\ffmpeg.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\tools\FFmpeg.md"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\tools\COPYING.GPLv3"; DestDir: "{app}\tools"; Flags: ignoreversion

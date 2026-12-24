@@ -9,3 +9,4 @@ installer/Output/
 installer/runtime/
 
 tools/ffmpeg.exe
+OcrWorker/assets/

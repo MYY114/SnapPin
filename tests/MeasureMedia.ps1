@@ -5,6 +5,7 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     $exe = (Resolve-Path -LiteralPath $App).Path
     $tool = (Resolve-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) 'tools\ffmpeg.exe')).Path
+    $ocr = Join-Path (Split-Path -Parent $exe) 'tools\ocr\SnapPin.Ocr.exe'
     $checks = (Resolve-Path -LiteralPath '.\tests\bin\Release\net48\Checks.exe').Path
     $dest = Join-Path ([IO.Path]::GetTempPath()) ('SnapPin-Media-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $dest | Out-Null
@@ -18,8 +19,8 @@ try {
             $worker = 0L
             while (!$p.HasExited) {
                 $p.Refresh()
-                $children = Get-Process -Name 'SnapPin','ffmpeg' -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Path -eq $tool -or $_.Path -eq $exe }
+                $children = Get-Process -Name 'SnapPin','SnapPin.Ocr','ffmpeg' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Path -eq $tool -or $_.Path -eq $ocr -or $_.Path -eq $exe }
                 $size = 0L
                 foreach ($child in $children) { $size += $child.WorkingSet64 }
                 $combined = [Math]::Max($combined, [long]($size + $p.WorkingSet64))

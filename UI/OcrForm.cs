@@ -15,7 +15,9 @@ namespace SnapPin
         private readonly OptionPicker _lang = new OptionPicker("识别语言");
         private readonly ActionButton _copy = new ActionButton { Text = "复制全文", Primary = true };
         private readonly ActionButton _retry = new ActionButton { Text = "重新识别" };
-        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
+        private CancellationTokenSource _scan;
+        private readonly bool _hasModel = LocalOcr.HasModel;
+        private int _previous;
         private readonly List<OcrWord> _initial;
         internal List<OcrWord> Words { get; private set; }
 
@@ -36,9 +38,10 @@ namespace SnapPin
             KeyPreview = true;
             var title = new Label { Text = "识别结果", Font = new Font(Font.FontFamily, 13f, FontStyle.Bold) };
             title.SetBounds(18, 19, 134, 34);
-            _lang.Items.AddRange(new object[] { "中英混合 / 系统", "英语", "日语", "韩语" });
+            if (_hasModel) _lang.Items.Add("高精度 · 中英混合");
+            _lang.Items.AddRange(new object[] { "系统 · 中英混合", "系统 · 英语", "系统 · 日语", "系统 · 韩语" });
             _lang.SelectedIndex = 0;
-            _lang.SetBounds(244, 18, 144, 28);
+            _lang.SetBounds(210, 18, 178, 28);
             _lang.Anchor = _copy.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _copy.SetBounds(400, 14, 100, 34);
             _result.Multiline = true;
@@ -70,7 +73,16 @@ namespace SnapPin
             };
             _result.TextChanged += delegate { _copy.Enabled = _result.TextLength > 0; };
             Shown += delegate { if (_initial != null && _initial.Count > 0) Display(_initial); else Scan(); };
-            _retry.Click += delegate { Scan(); };
+            _retry.Click += delegate
+            {
+                if (_scan == null) Scan();
+                else
+                {
+                    _retry.Enabled = false;
+                    _status.Text = "正在停止…";
+                    _scan.Cancel();
+                }
+            };
             _lang.SelectionChangeCommitted += delegate { Scan(); };
             KeyDown += (s,e) => { if (e.KeyCode == Keys.Escape && !_lang.DroppedDown) Close(); };
         }
@@ -86,24 +98,39 @@ namespace SnapPin
 
         private async void Scan()
         {
-            if (!_retry.Enabled) return;
+            if (_scan != null) return;
             if (_result.Modified && MessageBox.Show(this, "重新识别会替换已修改的文字，继续吗？", Text,
-                MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-            _retry.Enabled = _lang.Enabled = _copy.Enabled = false;
+                MessageBoxButtons.OKCancel) != DialogResult.OK)
+            {
+                _lang.SelectedIndex = _previous;
+                return;
+            }
+            var stop = _scan = new CancellationTokenSource();
+            _lang.Enabled = _copy.Enabled = false;
+            _retry.Text = "停止识别";
             _result.ReadOnly = true;
-            _status.Text = "正在本机识别…";
+            int index = _lang.SelectedIndex - (_hasModel ? 1 : 0);
+            _status.Text = index < 0 ? "正在本机进行高精度识别…" : "正在使用 Windows 识别…";
             try
             {
-                string language = new[] { "zh-Hans-CN", "en", "ja", "ko" }[_lang.SelectedIndex];
-                var words = await LocalOcr.ReadAsync((Bitmap)_source.Clone(), language, _stop.Token);
+                string language = index < 0 ? "zh-Hans-CN" : new[] { "system", "en", "ja", "ko" }[index];
+                var words = await LocalOcr.ReadAsync((Bitmap)_source.Clone(), language, stop.Token);
+                stop.Token.ThrowIfCancellationRequested();
                 if (!IsDisposed) Display(words);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                if (!IsDisposed) _status.Text = "已停止识别";
+            }
             catch (Exception ex) { if (!IsDisposed) _status.Text = "识别失败 · " + ex.Message; }
             finally
             {
+                _scan = null;
+                stop.Dispose();
                 if (!IsDisposed)
                 {
+                    _lang.SelectedIndex = _previous;
+                    _retry.Text = "重新识别";
                     _result.ReadOnly = false;
                     _retry.Enabled = _lang.Enabled = true;
                     _copy.Enabled = _result.TextLength > 0;
@@ -114,15 +141,30 @@ namespace SnapPin
         internal void Display(List<OcrWord> words)
         {
             Words = words;
+            var info = words as OcrResult;
+            if (info != null)
+            {
+                if (info.Neural && _hasModel) _lang.SelectedIndex = 0;
+                else if (info.Fallback) _lang.SelectedIndex = _hasModel ? 1 : 0;
+                else if (_initial == words && !info.Neural)
+                {
+                    var code = info.Engine.Split('-')[0];
+                    _lang.SelectedIndex = (_hasModel ? 1 : 0) +
+                        (code == "en" ? 1 : code == "ja" ? 2 : code == "ko" ? 3 : 0);
+                }
+            }
+            _previous = _lang.SelectedIndex;
             _result.Text = Join(words, 0, words.Count - 1);
             _result.Modified = false;
-            _status.Text = words.Count == 0 ? "未找到文字，可更换识别语言后重试" : "本地识别  ·  可直接校对，选中文字按 Ctrl+C 复制";
+            _status.Text = info?.Fallback == true ? "高精度引擎不可用，已改用 Windows 识别" :
+                words.Count == 0 ? "未找到文字，可切换引擎或语言重试" : "本地识别  ·  可直接校对，选中文字按 Ctrl+C 复制";
             _result.Focus();
             _result.Select(0, 0);
         }
 
         internal static string Join(List<OcrWord> words, int first, int last)
         {
+            bool literal = words is OcrResult result && result.Neural;
             var text = new StringBuilder();
             for (int i = first; i <= last; i++)
             {
@@ -130,7 +172,7 @@ namespace SnapPin
                 if (i > first)
                 {
                     if (words[i-1].Line != w.Line) text.AppendLine();
-                    else if (text.Length > 0 && w.Text.Length > 0 && text[text.Length-1] < 256 &&
+                    else if (!literal && text.Length > 0 && w.Text.Length > 0 && text[text.Length-1] < 256 &&
                         w.Text[0] < 256 && !char.IsPunctuation(w.Text[0])) text.Append(' ');
                 }
                 text.Append(w.Text);
@@ -140,7 +182,7 @@ namespace SnapPin
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && !_stop.IsCancellationRequested) { _stop.Cancel(); _stop.Dispose(); }
+            if (disposing) _scan?.Cancel();
             base.Dispose(disposing);
         }
     }

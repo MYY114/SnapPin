@@ -1,17 +1,17 @@
-# SnapPin 2.6.0-preview
+# SnapPin 2.6.2
 
 Windows 截图、标注与贴图工具。按 `F1` 截图，`Ctrl+T` 贴图，`Ctrl+Alt+S` 滚动长截图。支持自定义快捷键。
 
 ## 本机识别与区域录屏
 
-预览版用于 Windows 10 / 11 x64，需 .NET Framework 4.8。请先从托盘退出旧版，完整解压预览版，运行 `SnapPin.exe`。请保留同目录的 `tools` 文件夹。
+[下载 v2.6.2 正式版](https://github.com/MYY114/SnapPin/releases/tag/v2.6.2) 适用于 Windows 10 / 11 x64，需 .NET Framework 4.8。请先从托盘退出旧版，完整解压绿色版，运行 `SnapPin.exe`。请保留同目录的 `tools` 文件夹。
 
 ### 识别与划选
 
 1. 按 `F1` 框选，点击工具条带四角的 A，也可以按 `Ctrl+Shift+O`。长图编辑器支持同样的操作。识别窗口中可以切换语言、校对、选中复制或复制全文。自定义编辑热键优先。
 2. 用 `Ctrl+T` 钉住截图，或按 `F3` 贴出剪贴板图片。将鼠标停在贴图上，出现文字光标后可跨行拖选。浮动工具条提供复制、高亮、波浪线、下划线和删除线。`Ctrl+Z` 撤销最近的标记，`Ctrl+拖动` 移动贴图。
-3. 超过 600 万像素的贴图请右键选择“识别文字”。一般贴图也可以通过这个入口切换语言或重试。识别依赖本机 Windows OCR 语言包，无需账号、网络或 API Key。缺少识别语言时，请在系统语言选项中安装相应的文字识别组件。
-4. 默认优先使用简体中文模型识别中英混排。未安装中文模型时尝试系统语言。中英文、日文、韩文可用性取决于已安装的组件。小字、艺术字体和复杂背景下请核对结果。
+3. 超过 600 万像素的贴图请右键选择“识别文字”。一般贴图也可以通过这个入口切换语言或重试。截图与贴图的识别均在本机进行，无需账号、网络或 API Key。
+4. 默认“高精度 · 中英混合”使用随包安装的 PP-OCRv4 模型，不依赖 Windows 中文语言包。纯色文本先按空白行区分文字，复杂背景使用定位模型。可点击“停止识别”，或在下拉框选择 Windows 自带引擎。系统引擎需要对应的 Windows OCR 语言包。高精度组件缺失、加载失败时会尝试系统识别。网址、编号、小数点和标点请核对。详见[识别对照测试](docs/Ocr.md)。
 
 ### 录制与裁剪
 
@@ -111,8 +111,11 @@ Windows 截图、标注与贴图工具。按 `F1` 截图，`Ctrl+T` 贴图，`Ct
 
 ```powershell
 .\tools\Get-Encoder.ps1
+.\tools\Get-Ocr.ps1
 dotnet build SnapPin.csproj -c Release
 ```
+
+高精度组件的模型、CPU 推理库和许可说明位于 tools/ocr。构建时省略模型资源可生成仅支持 Windows OCR 的主程序，请使用干净的输出目录。安装包需完整组件。
 
 产物位于 `bin\Release\net48\SnapPin.exe`，请连同旁边的配置文件和 tools 文件夹一起使用。
 
@@ -124,7 +127,7 @@ dotnet build SnapPin.csproj -c Release
 ISCC.exe installer\SnapPin.iss
 ```
 
-安装包输出到 `dist\SnapPin-Setup-2.6.0-preview-Compatible.exe`。安装脚本内置 .NET Framework 4.8 离线运行时，缺少环境时会自动静默安装；已有 4.8 的电脑会直接跳过。
+安装包输出到 `dist\SnapPin-Setup-2.6.2-Compatible.exe`。安装脚本内置 .NET Framework 4.8 离线运行时，缺少环境时会自动静默安装；已有 4.8 的电脑会直接跳过。
 
 ## 说明
 
@@ -134,3 +137,5 @@ ISCC.exe installer\SnapPin.iss
 ## License
 
 SnapPin 源码使用 MIT 协议。随附的独立 FFmpeg 可执行文件使用 [GPL v3 或更新版本](tools/COPYING.GPLv3)。
+
+高精度识别组件请见 [模型与依赖说明](OcrWorker/NOTICE.md)。

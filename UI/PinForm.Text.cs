@@ -79,9 +79,8 @@ namespace SnapPin
             for (int i = 0; i < _words.Count; i++)
             {
                 var r = _words[i].Box;
-                r.Inflate(2, 2);
                 if (r.Contains(x,y)) return i;
-                if (!_selecting) continue;
+                if (!_selecting && (x < r.Left-2 || x > r.Right+2 || y < r.Top-2 || y > r.Bottom+2)) continue;
                 double d = Math.Abs(y - (r.Top + r.Height / 2)) * 5 +
                     Math.Max(0, Math.Max(r.Left - x, x - r.Right));
                 if (d < distance) { distance = d; nearest = i; }
